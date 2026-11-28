@@ -15,9 +15,6 @@ jobs:
       matrix:
         include:
           - { shot: crown-tower, frame: 100 }
-          - { shot: city-wide, frame: 40 }
-          - { shot: probe-arrives, frame: 60 }
-          - { shot: river-bridge, frame: 70 }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -27,7 +24,7 @@ jobs:
         with: { python-version: '3.13' }
       - run: pip install bpy==5.3.0
       - run: |
-          python scripts/blender/city_cycles.py -- --in cycles-in --out look --samples 40 --res 1080x1920 --scale 60 --frames "${{ matrix.frame }}:$(( ${{ matrix.frame }} + 1 ))" 2>&1 | grep -E "cycles\]|Error|error" | head -60
+          python scripts/blender/city_cycles.py -- --in cycles-in --out look --samples 1 --res 1080x1920 --scale 20 --frames "${{ matrix.frame }}:$(( ${{ matrix.frame }} + 1 ))" --pick "0.24,0.70;0.324,0.673" 2>&1 | grep -E "crowd\]|pick\]|Error|rror" | head -120
           ls look
       - env:
           TOKEN: ${{ github.token }}
