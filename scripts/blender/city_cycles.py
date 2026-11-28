@@ -658,8 +658,9 @@ for o in list(scene.objects):
             if b:
                 b.inputs['Roughness'].default_value = 0.28; b.inputs['Coat Weight'].default_value = 0.8; b.inputs['Coat Roughness'].default_value = 0.08
                 # Graphite shells: a white body reads as a pale umbrella from above at night.
-                if not b.inputs['Base Color'].is_linked:
-                    b.inputs['Base Color'].default_value = (0.05, 0.055, 0.06, 1)
+                for l in list(b.inputs['Base Color'].links):
+                    m.node_tree.links.remove(l)
+                b.inputs['Base Color'].default_value = (0.05, 0.055, 0.06, 1)
         continue
     base = n.rsplit('-', 1)[0] if n.rsplit('-', 1)[-1].isdigit() else n
     if base.startswith('facade~') or base.startswith('skyline-'):
