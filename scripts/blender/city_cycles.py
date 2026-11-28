@@ -181,6 +181,7 @@ if ANIM:
                 # The live view's see-through glow bubble round each drone: drawn
                 # opaque here it reads as a white disc. Collapsed to nothing.
                 rep = lambda cen3=cen3: ([tuple(cen3)] * 3, [(0, 1, 2)])
+                print(f'[crowd] glow bubble {d["mesh"]} collapsed', flush=True)
             elif nv == 61 and max(ext) > 0.5:
                 # Its big glowing lamp balls: a small lamp, as on a real drone.
                 _faces = [tuple(p.vertices) for p in me.polygons]
@@ -196,6 +197,8 @@ if ANIM:
         tris = np.array([v for poly in me.polygons for v in poly.vertices], dtype=np.int64)
         loops_per = [len(poly.vertices) for poly in me.polygons]
         big = bpy.data.meshes.new(f'moving-{d["name"]}')
+        if d['name'] == 'crowd':
+            print(f'[crowd] mesh {d["mesh"]} -> {big.name} nv={nv} slots={d["slots"]}', flush=True)
         verts = np.zeros((n * nv, 3)); faces = []
         offs = np.cumsum([0] + loops_per[:-1])
         polys = [list(me.polygons[k].vertices) for k in range(len(me.polygons))]
