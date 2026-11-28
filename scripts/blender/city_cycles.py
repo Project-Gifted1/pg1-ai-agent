@@ -171,8 +171,6 @@ if ANIM:
         if d['name'] == 'crowd':
             ext = base3.max(axis=0) - base3.min(axis=0); cen3 = (base3.max(axis=0) + base3.min(axis=0)) / 2
             part = pg1_vehicles.classify_crowd_part(nv, ext)
-            if part is None:
-                print(f'[crowd] unclassified mesh {d["mesh"]} nv={nv} ext={[round(float(x), 2) for x in ext]} mat={[m.name for m in src.data.materials][:1]}', flush=True)
             if part == 'body':
                 rep = lambda cen3=cen3, ext=ext: pg1_vehicles.drone_body(tuple(cen3), tuple(ext))
             elif part == 'arm':
@@ -197,8 +195,6 @@ if ANIM:
         tris = np.array([v for poly in me.polygons for v in poly.vertices], dtype=np.int64)
         loops_per = [len(poly.vertices) for poly in me.polygons]
         big = bpy.data.meshes.new(f'moving-{d["name"]}')
-        if d['name'] == 'crowd':
-            print(f'[crowd] mesh {d["mesh"]} -> {big.name} nv={nv} slots={d["slots"]}', flush=True)
         verts = np.zeros((n * nv, 3)); faces = []
         offs = np.cumsum([0] + loops_per[:-1])
         polys = [list(me.polygons[k].vertices) for k in range(len(me.polygons))]
