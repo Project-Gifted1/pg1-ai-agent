@@ -171,6 +171,8 @@ if ANIM:
         if d['name'] == 'crowd':
             ext = base3.max(axis=0) - base3.min(axis=0); cen3 = (base3.max(axis=0) + base3.min(axis=0)) / 2
             part = pg1_vehicles.classify_crowd_part(nv, ext)
+            if part is None:
+                print(f'[crowd] unclassified mesh {d["mesh"]} nv={nv} ext={[round(float(x), 2) for x in ext]} mat={[m.name for m in src.data.materials][:1]}', flush=True)
             if part == 'body':
                 rep = lambda cen3=cen3, ext=ext: pg1_vehicles.drone_body(tuple(cen3), tuple(ext))
             elif part == 'arm':
