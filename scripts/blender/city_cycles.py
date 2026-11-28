@@ -177,6 +177,14 @@ if ANIM:
                 rep = lambda cen3=cen3, ext=ext: pg1_vehicles.drone_body(tuple(cen3), tuple(ext))
             elif part == 'arm':
                 rep = lambda cen3=cen3, ext=ext: pg1_vehicles.drone_arm(tuple(cen3), tuple(ext))
+            elif nv == 240 and np.allclose(ext, 2.3, atol=0.15):
+                # The live view's see-through glow bubble round each drone: drawn
+                # opaque here it reads as a white disc. Collapsed to nothing.
+                rep = lambda cen3=cen3: ([tuple(cen3)] * 3, [(0, 1, 2)])
+            elif nv == 61 and max(ext) > 0.5:
+                # Its big glowing lamp balls: a small lamp, as on a real drone.
+                _faces = [tuple(p.vertices) for p in me.polygons]
+                rep = lambda cen3=cen3, b3=base3, f=_faces: ([tuple(cen3 + (v - cen3) * 0.3) for v in b3], f)
         if rep:
             # A detailed stand-in in the same local space (pg1_vehicles.py).
             rv, rf = rep()
