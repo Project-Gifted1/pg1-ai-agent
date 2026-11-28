@@ -640,6 +640,8 @@ def assign(o, m):
     o.data.materials.clear(); o.data.materials.append(m)
 
 CARBON = simple('pg1-carbon', (0.02, 0.02, 0.022), 0.35, metal=0.2)
+DRONE_SHELL = simple('pg1-drone-shell', (0.045, 0.05, 0.055), 0.32, metal=0.1)
+_b = DRONE_SHELL.node_tree.nodes.get('Principled BSDF'); _b.inputs['Coat Weight'].default_value = 0.6; _b.inputs['Coat Roughness'].default_value = 0.12
 def rotor_material():
     """A spinning prop: a faint dark disc (the blades a blur), slightly glossy."""
     m = bpy.data.materials.new('pg1-rotor'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
@@ -666,6 +668,10 @@ for o in list(scene.objects):
     if dp == 'arm':
         assign(o, CARBON); continue
     if dp == 'body':
+        # One graphite shell material, whatever the live material was (its
+        # converted node tree may have no Principled BSDF to tune).
+        assign(o, DRONE_SHELL)
+        continue
         for m in o.data.materials:
             b = m.node_tree.nodes.get('Principled BSDF') if m and m.use_nodes else None
             if b:
