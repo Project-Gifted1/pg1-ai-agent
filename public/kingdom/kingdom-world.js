@@ -37,6 +37,8 @@
 export const RIVER = Object.freeze({ z: 120, half: 45 });
 export const PLAZA_R = 52;
 export const CITY_R = 420;
+// Half the ground's (and the river's) length: past the camera's far plane (12 km).
+export const GROUND_HALF = 15000;
 export const SPIRE_H = 210;
 export const PODIUM_H = 8;
 export const DECK_Y = PODIUM_H + 150;
@@ -101,161 +103,233 @@ export function makeObstacleIndex(boxes, cell = 100) {
 }
 
 // The facade shader, added to a standard (PBR) material so glass keeps its
-// reflections. Per building (instance attributes): aSeed picks lit floors
-// and windows; aStyle picks the facade: glass curtain wall (narrow panes,
-// mullions, spandrel bands), stone or brick (punched windows with deep
-// reveals), metal and glass. Inside a lit pane, a parallax interior: the
-// back wall sits behind the glass and slides with the view, so a window has
-// depth. Anti-aliasing: with fwidth, where a cell gets near a pixel the
-// pattern blends to its average, so it never turns to noise.
-function facadeMaterial(THREE, { reflective, envMap = null, detail = null }) {
+// reflections: the Cycles reel's facade (scripts/blender/city_cycles.py
+// facade_material) on the live City. Per building (instance attributes):
+// aSeed (0..996) picks lit floors and windows and the building's own shade;
+// aStyle the facade (0 glass, 1 stone, 2 brick, 3 metal, 4 Georgian, 5
+// podium); aCrown its crown LED band (0 none). The window grid is the
+// reel's (WINDOW_STYLE, 3.6 m storeys), measured along each wall from its
+// world position, so windows line up with the reel's.
+//   - night occupancy as the reel (kingdom-look.js OCCUPANCY): 10-38% of a
+//     building's windows lit, whole floors dark, the odd floor working late,
+//     some buildings nearly dark; offices light in runs, homes one by one;
+//   - window frames: a mullion on wider windows, a transom near the top, a
+//     thin dark frame; a light stone sill under each window on stone, brick
+//     and Georgian fronts; the glass set back from the wall (a tilt of the
+//     normal at the reveals, no geometry);
+//   - interior mapping (a room behind each lit window: back and side walls,
+//     ceiling, floor, furniture, blinds) on a computer only (interior); a
+//     phone keeps flat lit windows;
+//   - each building its own shade of its material (+-35%), floor bands every
+//     six storeys on masonry, a cornice, roof membrane with skylights;
+//   - warm street light on the lower walls, fading up the first ~15 m.
+// Anti-aliasing: with fwidth, where a cell or a line gets near a pixel it
+// blends to its average, so it never turns to noise.
+function facadeMaterial(THREE, { reflective, envMap = null, detail = null, interior = false }) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: reflective ? 0.12 : 0.5, metalness: reflective ? 0.7 : 0.15 });
   // Without the scene's sky light (the phone tiers), a small baked sky still
   // gives the glass something to reflect.
   if (envMap) { m.envMap = envMap; m.envMapIntensity = 0.9; }
-  const uniforms = { tDetail: { value: detail }, uNight: { value: 0.6 }, uTime: { value: 0 }, uOffice: { value: 0.4 }, uHome: { value: 0.4 }, uShops: { value: 1 }, uSkyTop: { value: new THREE.Color(0x4a6a9a) }, uSkyHor: { value: new THREE.Color(0xc8ccd2) }, uGround: { value: new THREE.Color(0x2a2c30) }, uReflBoost: { value: envMap ? 2.1 : 1 } };
+  const uniforms = { tDetail: { value: detail }, uNight: { value: 0.6 }, uDark: { value: 0 }, uTime: { value: 0 }, uOffice: { value: 0.4 }, uHome: { value: 0.4 }, uShops: { value: 1 }, uSkyTop: { value: new THREE.Color(0x4a6a9a) }, uSkyHor: { value: new THREE.Color(0xc8ccd2) }, uGround: { value: new THREE.Color(0x2a2c30) }, uReflBoost: { value: envMap ? 2.1 : 1 } };
   m.userData.windows = uniforms;
+  const W = WINDOW_STYLE; const arr = (a) => `float[6](${a.map((v) => Number(v).toFixed(4)).join(', ')})`;
+  const pal = CROWN_PALETTE.map((c) => `vec3(${c.map((v) => v.toFixed(3)).join(', ')})`).join(', ');
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = 'attribute float aSeed;\nattribute float aStyle;\nvarying float vSeed;\nvarying float vStyle;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+    sh.vertexShader = 'attribute float aSeed;\nattribute float aStyle;\nattribute float aCrown;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
       vec4 wp4 = vec4(transformed, 1.0);
       vec3 n0 = objectNormal;
+      mat4 pgM = modelMatrix;
       #ifdef USE_INSTANCING
         wp4 = instanceMatrix * wp4;
         n0 = mat3(instanceMatrix) * n0;
+        pgM = modelMatrix * instanceMatrix;
       #endif
       wp4 = modelMatrix * wp4;
-      vWPos = wp4.xyz; vSeed = aSeed; vStyle = aStyle;
+      // The geometry runs from 0 to 1 up its height: the base and the top in world metres.
+      vBase = pgM[3].y; vTop = pgM[3].y + pgM[1].y;
+      vWPos = wp4.xyz; vSeed = aSeed; vStyle = aStyle; vCrown = aCrown;
       vWNorm = normalize(mat3(modelMatrix) * n0);`);
-    sh.fragmentShader = (detail ? '#define PG1_DETAIL\nuniform sampler2D tDetail;\n' : '') + 'uniform float uNight;\nuniform float uTime;\nuniform float uOffice;\nuniform float uHome;\nuniform float uShops;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;\nuniform vec3 uGround;\nuniform float uReflBoost;\nvarying float vSeed;\nvarying float vStyle;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\nfloat wh(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }\nfloat box(vec2 f, vec2 lo, vec2 hi, vec2 aa){ vec2 a = smoothstep(lo - aa, lo + aa, f) * (1.0 - smoothstep(hi - aa, hi + aa, f)); return a.x * a.y; }\n'
+    sh.fragmentShader = (detail ? '#define PG1_DETAIL\nuniform sampler2D tDetail;\n' : '') + (interior ? '#define PG1_INTERIOR\n' : '')
+      + 'uniform float uNight;\nuniform float uDark;\nuniform float uTime;\nuniform float uOffice;\nuniform float uHome;\nuniform float uShops;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;\nuniform vec3 uGround;\nuniform float uReflBoost;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n'
+      + HASH_GLSL + '\n'
+      + 'float box(vec2 f, vec2 lo, vec2 hi, vec2 aa){ vec2 a = smoothstep(lo - aa, lo + aa, f) * (1.0 - smoothstep(hi - aa, hi + aa, f)); return a.x * a.y; }\n'
+      + 'float pgLine(float d, float w, float aw){ return 1.0 - smoothstep(w - aw, w + aw, d); }\n'
+      + `const float PG_CELL[6] = ${arr(W.cell)}; const float PG_ULO[6] = ${arr(W.u.map((x) => x[0]))}; const float PG_UHI[6] = ${arr(W.u.map((x) => x[1]))}; const float PG_VLO[6] = ${arr(W.v.map((x) => x[0]))}; const float PG_VHI[6] = ${arr(W.v.map((x) => x[1]))}; const float PG_RUN[6] = ${arr(W.run)};\n`
+      + `const vec3 PG_WALL[6] = vec3[6](${W.wall.map((c) => `vec3(${c.join(', ')})`).join(', ')});\nconst vec3 PG_CROWN[7] = vec3[7](${pal});\n`
+      // The reel's window light colours: warm to cool, by window.
+      + 'vec3 pgLamp(float k){ vec3 c = mix(vec3(1.0, 0.42, 0.14), vec3(1.0, 0.62, 0.3), smoothstep(0.0, 0.3, k)); c = mix(c, vec3(1.0, 0.84, 0.6), smoothstep(0.3, 0.5, k)); c = mix(c, vec3(0.92, 0.95, 1.0), smoothstep(0.5, 0.66, k)); c = mix(c, vec3(0.6, 0.78, 1.0), smoothstep(0.66, 0.86, k)); c = mix(c, vec3(0.3, 0.5, 1.0), smoothstep(0.86, 0.96, k)); return mix(c, vec3(0.45, 0.68, 1.0), smoothstep(0.96, 1.0, k)); }\n'
       + sh.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
       // Seeds and styles are whole numbers: rounded, so interpolation error can never reach the hash (no speckle).
-      // Styles: 0 glass curtain wall, 1 stone, 2 brick, 3 metal, 4 Georgian brick terrace, 5 podium with shop fronts.
       float style = floor(vStyle + 0.5);
+      int si = int(clamp(style, 0.0, 5.0));
       float sd = mod(floor(vSeed + 0.5), 997.0);
-      bool glass = style < 0.5 || (style > 2.5 && style < 3.5);
-      bool georgian = style > 3.5 && style < 4.5;
-      bool podium = style > 4.5;
+      bool glass = si == 0 || si == 3;
+      bool georgian = si == 4;
+      bool podium = si == 5;
+      bool masonry = si == 1 || si == 2 || si == 4;
       bool wall = abs(vWNorm.y) < 0.5;
-      bool alongZ = abs(vWNorm.x) > abs(vWNorm.z);
-      float u = alongZ ? vWPos.z : vWPos.x;
-      // The facade grid: glass 1.5 m panes on 3.8 m floors; masonry 3.2 by 3.4;
-      // Georgian bays 3.6 m with tall sashes on 3.6 m storeys.
-      float cw = glass ? 1.5 : georgian ? 3.6 : 3.2; float ch = glass ? 3.8 : georgian ? 3.6 : 3.4;
-      vec2 cell = vec2(u / cw, vWPos.y / ch);
+      bool roof = vWNorm.y > 0.5;
+      // Along the wall: the horizontal direction across its normal (any wall angle), as the reel measures it.
+      float along = vWPos.z * vWNorm.x - vWPos.x * vWNorm.z;
+      float cw = PG_CELL[si];
+      vec2 lo = vec2(PG_ULO[si], PG_VLO[si]); vec2 hi = vec2(PG_UHI[si], PG_VHI[si]);
+      vec2 cell = vec2(along / cw, vWPos.y / ${STOREY.toFixed(1)});
       vec2 f = fract(cell); vec2 id = floor(cell);
       vec2 aa = fwidth(cell) * 0.75;
       float tiny = smoothstep(0.25, 0.6, max(aa.x, aa.y));
-      // Glass: thin anodised mullions, a transom, a fritted spandrel band at each slab.
-      vec2 lo = glass ? vec2(0.03, 0.2) : georgian ? vec2(0.3, 0.18) : vec2(0.25, 0.22);
-      vec2 hi = glass ? vec2(0.965, 0.975) : georgian ? vec2(0.7, 0.86) : vec2(0.75, 0.8);
+      // Metres per pixel: thin lines (frames, sills, bands) fade where they get under a pixel.
+      float mpp = max(fwidth(along), fwidth(vWPos.y)) * 0.5;
+      float fine = (1.0 - smoothstep(0.04, 0.1, mpp)) * (wall ? 1.0 : 0.0);
       float pane = wall ? mix(box(f, lo, hi, aa), (hi.x - lo.x) * (hi.y - lo.y), tiny) : 0.0;
-      float spandrel = (wall && glass) ? mix(1.0 - box(f, vec2(-1.0, 0.17), vec2(2.0, 0.995), aa), 0.17, tiny) : 0.0;
-      float paneSeed = wh(vec3(sd, id.y, id.x));
-      // Per building: the glass tint (blue-green, grey, bronze, clear) and the frame finish.
-      float tintPick = wh(vec3(sd, 4.0, 1.0));
-      vec3 tint = tintPick < 0.35 ? vec3(0.09, 0.17, 0.2) : tintPick < 0.6 ? vec3(0.12, 0.13, 0.15) : tintPick < 0.8 ? vec3(0.16, 0.13, 0.1) : vec3(0.14, 0.19, 0.24);
-      vec3 frame = wh(vec3(sd, 6.0, 2.0)) < 0.6 ? vec3(0.1, 0.105, 0.11) : vec3(0.55, 0.57, 0.6);
-      vec3 base = style < 0.5 ? tint : style < 1.5 ? vec3(0.56, 0.53, 0.47) : style < 2.5 ? vec3(0.45, 0.25, 0.18) : style < 3.5 ? vec3(0.17, 0.19, 0.22) : georgian ? vec3(0.5, 0.29, 0.21) : vec3(0.6, 0.57, 0.52);
-      base *= mix(0.88, 1.1, wh(vec3(sd, 1.0, 2.0)));
-      if (glass) {
-        // Each pane a hair different (float glass is never perfectly uniform).
-        // Glass has little colour of its own: most of what you see is reflection (added below).
-        vec3 paneCol = base * mix(0.3, 0.42, paneSeed);
-        vec3 col = mix(frame, paneCol, pane);
-        // Spandrels: dark fritted glass over the slab, a shade off the vision glass.
-        col = mix(col, base * 0.55 + frame * 0.12, spandrel);
-        diffuseColor.rgb = col;
-      } else {
-        diffuseColor.rgb = base;
-        // Masonry: darker reveals round each window; Georgian sashes get white frames and glazing bars.
-        if (wall && georgian) {
-          float frameRing = box(f, lo - vec2(0.035, 0.03), hi + vec2(0.035, 0.03), aa) - pane;
-          float bars = (1.0 - box(fract(vec2((f.x - lo.x) / (hi.x - lo.x) * 3.0, (f.y - lo.y) / (hi.y - lo.y) * 4.0)), vec2(0.07), vec2(0.93), aa * 3.0)) * pane;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.91, 0.87), clamp(frameRing + bars * 0.85, 0.0, 1.0) * (1.0 - tiny));
-          // Coloured front doors with fanlights on the ground floor (Dublin's Georgian doors).
-          if (id.y < 0.5) { float door = box(f, vec2(0.36, 0.0), vec2(0.64, 0.62), aa) * step(0.5, wh(vec3(sd, id.x, 5.0)));
-            vec3 dc = wh(vec3(sd, id.x, 8.0)) < 0.33 ? vec3(0.08, 0.2, 0.12) : wh(vec3(sd, id.x, 8.0)) < 0.66 ? vec3(0.62, 0.48, 0.12) : vec3(0.1, 0.16, 0.34);
-            diffuseColor.rgb = mix(diffuseColor.rgb, dc, door); }
-          // A parapet band at the top storey's cornice line.
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.75, 0.69), (1.0 - box(f, vec2(-1.0, 0.0), vec2(2.0, 0.95), aa)) * 0.5);
-        }
-      }`)
+      // The ground floor: shop fronts (wide glass, lit late) on buildings standing on the street or a podium.
+      float rel = vWPos.y - vBase;
+      float shop = (wall && vBase < 10.0 && rel < 4.4 && rel > -0.5) ? 1.0 : 0.0;
+      float shopwin = wall ? box(vec2(fract(along / 6.0), rel), vec2(0.06, 0.35), vec2(0.94, 3.5), vec2(fwidth(along / 6.0), fwidth(rel)) * 0.75) : 0.0;
+      float win = mix(pane, shopwin, shop);
+      // Window frames: a mullion down the middle of wider windows, a transom near
+      // the top (not on curtain walls), a thin dark frame; the frame never glows.
+      float ww = (hi.x - lo.x) * cw;
+      float mull = pgLine(abs(f.x - (lo.x + hi.x) * 0.5) * cw, 0.045, mpp) * step(1.3, ww);
+      float tran = pgLine(abs(f.y - (lo.y + (hi.y - lo.y) * 0.74)) * ${STOREY.toFixed(1)}, 0.04, mpp) * (si != 0 ? 1.0 : 0.0);
+      float dEdge = min(min((f.x - lo.x) * cw, (hi.x - f.x) * cw), min((f.y - lo.y) * ${STOREY.toFixed(1)}, (hi.y - f.y) * ${STOREY.toFixed(1)}));
+      float edge = pgLine(dEdge, 0.05, mpp);
+      float frm = pane * clamp(mull + tran + edge, 0.0, 1.0) * (1.0 - shop) * fine;
+      float glazing = clamp(win - frm, 0.0, 1.0);
+      // A stone sill under each window on stone, brick and Georgian fronts.
+      float sill = masonry ? box(f, vec2(lo.x - 0.02, lo.y - 0.045), vec2(hi.x + 0.02, lo.y), aa) * (1.0 - shop) * fine : 0.0;
+      // Each building its own shade of its material (+-35%), the reel's wall colours.
+      vec3 wallc = PG_WALL[si] * (0.65 + 0.7 * h3(sd, 577.0, 13.0));
+      vec3 col = wallc;
+      // Floor bands every six storeys on masonry (thin trim), a cornice at the top; a cap on the rest.
+      float top = vTop - vWPos.y;
+      if (wall && masonry) {
+        float bands = pgLine(abs(mod(rel + 10.8, 21.6) - 10.8), 0.125, mpp) * step(1.0, rel) * step(2.0, top);
+        float cornice = 1.0 - smoothstep(0.8 - mpp, 0.8 + mpp, top);
+        col = mix(col, vec3(0.16, 0.155, 0.15), clamp(bands * fine + cornice, 0.0, 1.0));
+      } else if (wall && !podium) col = mix(col, vec3(0.16, 0.155, 0.15), 1.0 - smoothstep(0.6 - mpp, 0.6 + mpp, top));
+      // Georgian fronts keep their coloured doors with fanlights on the ground floor.
+      if (wall && georgian && id.y < 0.5 && vBase < 1.0) { float door = box(f, vec2(0.36, 0.0), vec2(0.64, 0.62), aa) * step(0.5, h3(sd, id.x + 32768.0, 5.0));
+        vec3 dc = h3(sd, id.x + 32768.0, 8.0) < 0.33 ? vec3(0.08, 0.2, 0.12) : h3(sd, id.x + 32768.0, 8.0) < 0.66 ? vec3(0.62, 0.48, 0.12) : vec3(0.1, 0.16, 0.34);
+        col = mix(col, dc, door * (1.0 - glazing)); }
+      col = mix(col, vec3(0.004, 0.006, 0.01), glazing);
+      col = mix(col, vec3(0.025, 0.025, 0.028), frm);
+      col = mix(col, vec3(0.42, 0.4, 0.37), sill);
+      // Roofs: a light membrane and gravel in patches, weathered.
+      if (roof) col = mix(vec3(0.07, 0.07, 0.075), vec3(0.24, 0.23, 0.22), h3(floor(vWPos.x / 9.0) + 4096.0, floor(vWPos.z / 9.0) + 4096.0, sd)) * mix(0.8, 1.1, h3(floor(vWPos.x / 2.0) + 4096.0, floor(vWPos.z / 2.0) + 4096.0, 7.0));
+      diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      if (glass) roughnessFactor = mix(0.42, mix(0.03, 0.09, paneSeed), pane);
-      else roughnessFactor = podium && pane > 0.5 ? 0.08 : style > 2.5 && style < 3.5 ? 0.35 : 0.85;
+      roughnessFactor = mix(glass ? 0.15 : 0.7, 0.04, glazing);
       if (!wall) roughnessFactor = 0.85;`)
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-      if (glass) metalnessFactor = mix(0.7, 0.92, pane);
-      else metalnessFactor = 0.0;
+      metalnessFactor = glass ? mix(0.3, 0.6, glazing) : glazing * 0.4;
       if (!wall) metalnessFactor = 0.0;`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      // Oil-canning: every pane sits at a very slightly different angle, so
-      // reflections break up pane by pane as on a real curtain wall.
-      if (glass && wall && pane > 0.5) {
-        vec3 tilt = vec3(wh(vec3(sd, id.y, id.x + 3.0)) - 0.5, wh(vec3(id.x, sd, id.y + 7.0)) - 0.5, 0.0) * 0.035 * (1.0 - tiny);
-        normal = normalize(normal + (viewMatrix * vec4(tilt, 0.0)).xyz);
-      }
-      #ifdef PG1_DETAIL
-      // Real masonry relief (a CC0 normal map in world metres) on stone, brick
-      // and podiums: near buildings only (it fades out from 250 to 520 m, where
-      // it would only shimmer), so the live tiers pay for it close up.
-      float pg1Near = 1.0 - smoothstep(250.0, 520.0, distance(vWPos, cameraPosition));
-      if (!glass && wall && pg1Near > 0.01) {
-        vec3 dn = texture2D(tDetail, vec2(u, vWPos.y) * 0.22).xyz * 2.0 - 1.0;
-        vec3 t3 = alongZ ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-        vec3 wn = normalize(vWNorm + (t3 * dn.x + vec3(0.0, 1.0, 0.0) * dn.y) * 0.55 * pg1Near * (1.0 - tiny));
+      if (wall) {
+        // The glass set back from the wall: the normal tilts at the reveals
+        // (12 cm inside the opening), as a recessed window catches light.
+        vec3 tW = vec3(-vWNorm.z, 0.0, vWNorm.x);
+        float rv = 0.12;
+        float dl = (f.x - lo.x) * cw; float dr = (hi.x - f.x) * cw; float db = (f.y - lo.y) * ${STOREY.toFixed(1)}; float dt = (hi.y - f.y) * ${STOREY.toFixed(1)};
+        vec3 tilt = tW * (step(dl, rv) - step(dr, rv)) + vec3(0.0, 1.0, 0.0) * (step(db, rv) - step(dt, rv));
+        // Every curtain-wall pane at a very slightly different angle (reflections break up pane by pane).
+        if (glass) tilt += (vec3(h3(sd, id.y, id.x + 32771.0), 0.0, h3(id.x + 32775.0, sd, id.y)) - 0.5) * 0.07;
+        vec3 wn = normalize(vWNorm + tilt * 0.5 * pane * (1.0 - shop) * fine);
+        #ifdef PG1_DETAIL
+        // Real masonry relief (a CC0 normal map in world metres) on stone, brick
+        // and podiums: near buildings only (it fades out from 250 to 520 m).
+        float pg1Near = 1.0 - smoothstep(250.0, 520.0, distance(vWPos, cameraPosition));
+        if (!glass && pg1Near > 0.01) {
+          vec3 dn = texture2D(tDetail, vec2(along, vWPos.y) * 0.22).xyz * 2.0 - 1.0;
+          wn = normalize(wn + (tW * dn.x + vec3(0.0, 1.0, 0.0) * dn.y) * 0.55 * pg1Near * (1.0 - tiny) * (1.0 - glazing));
+        }
+        #endif
         normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
-      }
-      #endif`)
+      }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (wall) {
-        float bay = floor(id.x / (glass ? 3.0 : 1.0));
-        float floorOn = step(0.15, wh(vec3(sd, id.y, 3.1)));
-        float h = wh(vec3(sd, id.y, bay));
-        float swap = step(0.992, wh(vec3(sd + bay, id.y, floor(uTime / 7.0 + h * 7.0))));
-        // Offices (glass, metal) and homes (brick, stone, Georgian) light up by the hour in Dublin.
+        // Each window: lit or not from (its run along the floor, the floor, the building).
+        float colId = id.x + 32768.0; float fl = max(id.y, 0.0);
+        float run = floor(colId / PG_RUN[si]);
+        float wnoise = h3(run, fl, sd);
+        // Night occupancy (the reel): the building's own share, nearly dark buildings,
+        // dark floors and floors working late; by day and dusk the hour's share in Dublin.
+        float occ = ${OCCUPANCY.min.toFixed(2)} + ${OCCUPANCY.span.toFixed(2)} * h3(sd, 1.0, 101.0);
+        if (h3(sd, 2.0, 102.0) < ${OCCUPANCY.darkBuildings.toFixed(2)}) occ *= ${OCCUPANCY.dim.toFixed(2)};
+        float fn = h3(fl, sd, 103.0);
+        occ *= fn < ${OCCUPANCY.darkFloors.toFixed(2)} ? ${OCCUPANCY.dim.toFixed(2)} : fn > ${(1 - OCCUPANCY.litFloors).toFixed(2)} ? ${OCCUPANCY.busy.toFixed(2)} : 1.0;
         float ratio = glass ? uOffice : uHome;
-        float lit = abs(step(h, ratio) * floorOn - swap);
-        lit = mix(lit, ratio * 0.9, tiny);
-        // The interior: a back wall behind the glass that moves with the view,
-        // a ceiling light strip near the top and part-drawn blinds.
-        vec3 vd = normalize(cameraPosition - vWPos);
-        float tv = alongZ ? vd.z * sign(vWNorm.x) : -vd.x * sign(vWNorm.z);
-        vec2 inner = f + vec2(tv, vd.y) * 0.35 / max(0.25, abs(dot(vd, vWNorm)));
-        float back = box(inner, vec2(0.2, 0.25), vec2(0.8, 0.9), aa);
-        float ceiling = glass ? box(inner, vec2(-1.0, 0.86), vec2(2.0, 0.93), aa * 2.0) : 0.0;
-        float blind = step(1.0 - wh(vec3(sd, id.x, id.y + 2.0)) * 0.55, f.y) * (glass ? 1.0 : 0.6);
-        float depth = mix(0.45 + 0.55 * back + 0.8 * ceiling, 0.75, tiny);
-        vec3 warm = vec3(1.0, 0.74, 0.44); vec3 cool = vec3(0.68, 0.84, 1.0);
-        vec3 wc = mix(warm, cool, step(0.7, wh(vec3(bay, sd, 7.7))));
-        totalEmissiveRadiance += wc * pane * lit * depth * (1.0 - blind * 0.55) * uNight * (0.45 + 0.55 * wh(vec3(id.y, bay, sd))) * (glass ? smoothstep(0.2, 0.9, uNight) * 0.85 + 0.15 : 1.0);
+        occ = mix(ratio, occ, uDark);
+        float lit = step(wnoise, occ + shop * ${OCCUPANCY.shopBonus.toFixed(2)});
+        // A few windows switch on or off over time.
+        lit = abs(lit - step(0.993, h3(colId, fl, floor(uTime / 7.0 + h3(sd, colId, fl) * 7.0))));
+        lit = mix(lit, occ, tiny * (1.0 - shop));
+        float wvar = 0.22 + 0.78 * h3(colId, fl, sd + 997.0);
+        vec3 lamp = pgLamp(h3(sd + 1994.0, colId, fl));
+        float room = 0.85;
+        #ifdef PG1_INTERIOR
+        {
+          // Interior mapping: the room behind the glass traced from the view ray
+          // (back wall, side walls, a bright ceiling, a darker floor, a piece of furniture).
+          vec3 tW = vec3(-vWNorm.z, 0.0, vWNorm.x);
+          vec3 vdir = normalize(vWPos - cameraPosition);
+          float rx = dot(vdir, tW); float ry = vdir.y; float rz = max(dot(vdir, -vWNorm), 0.02);
+          float Wc = cw; float Hc = ${STOREY.toFixed(1)}; float Dd = 4.5;
+          float lx = (f.x - 0.5) * Wc; float ly = (f.y - 0.5) * Hc;
+          float sx = rx > 0.0 ? 1.0 : -1.0; float sy = ry > 0.0 ? 1.0 : -1.0;
+          float tx = (sx * Wc * 0.5 - lx) / (rx + sx * 1e-4); float ty = (sy * Hc * 0.5 - ly) / (ry + sy * 1e-4); float tz = Dd / rz;
+          float back = step(tz, tx) * step(tz, ty);
+          float side = step(tx, ty) * (1.0 - back);
+          float flat2 = 1.0 - back - side;
+          float ceil2 = flat2 * step(0.0, ry); float floor2 = flat2 - ceil2;
+          float tmin = min(min(tx, ty), tz);
+          float depth = min(tmin * rz / Dd, 1.0);
+          float hy = ly + ry * tmin; float hx = lx + rx * tmin;
+          room = back * 0.85 + side * (0.62 - depth * 0.25) + ceil2 * 1.55 + floor2 * 0.38;
+          room -= 0.55 * back * step(hy, -0.75) * step(abs(hx), Wc * 0.3);
+          // Blinds on some windows: the top part a flat, softly lit blind.
+          float bn = h3(colId, fl, sd + 2991.0);
+          float bh = bn > 0.55 ? (bn - 0.55) * 2.0 : 0.0;
+          if (f.y > hi.y - bh * (hi.y - lo.y)) room = 0.7;
+          room = mix(room, 0.85, tiny);
+        }
+        #endif
+        // The reel's window light: emission 1.4 at its exposure, warm to cool, no solid lit stripes.
+        float strength = glazing * lit * wvar * (room + shop * 1.6) * uNight;
+        totalEmissiveRadiance += lamp * strength * (1.0 - frm);
+        // Street light on the lower walls (sodium and LED from the lamps below),
+        // fading up the first floors; a little bounce of the city glow above.
+        totalEmissiveRadiance += wallc * vec3(1.0, 0.66, 0.38) * (0.5 * exp2(-max(vWPos.y, 0.0) / 7.0) + 0.03) * 1.6 * uDark * (1.0 - glazing);
         // By day the rooms behind the glass are dim, not black.
-        if (glass) totalEmissiveRadiance += base * 0.05 * pane * back * (1.0 - uNight * 0.5);
-        // The sky in the glass: a Fresnel reflection of the sky gradient (and
-        // the ground below the horizon), per pane, along each pane's own
-        // slight tilt, so a curtain wall reads as glass from every angle.
+        totalEmissiveRadiance += vec3(0.05, 0.055, 0.06) * glazing * (1.0 - uDark);
+        // The sky in the glass: a Fresnel reflection of the sky gradient, per pane, fading at night.
         if (glass) {
-          vec3 nW = normalize(vWNorm + vec3(wh(vec3(sd, id.y, id.x + 3.0)) - 0.5, 0.0, wh(vec3(id.x, sd, id.y + 7.0)) - 0.5) * 0.04 * (1.0 - tiny));
+          vec3 vd = normalize(cameraPosition - vWPos);
+          vec3 nW = normalize(vWNorm + (vec3(h3(sd, id.y, id.x + 32771.0), 0.0, h3(id.x + 32775.0, sd, id.y)) - 0.5) * 0.04 * (1.0 - tiny));
           vec3 rf = reflect(-vd, nW);
           vec3 skyC = rf.y > 0.0 ? mix(uSkyHor, uSkyTop, smoothstep(0.0, 0.55, rf.y)) : mix(uSkyHor * 0.55, uGround, smoothstep(0.0, 0.25, -rf.y));
           float fres = 0.05 + 0.95 * pow(1.0 - clamp(dot(vd, nW), 0.0, 1.0), 5.0);
-          float glassAmt = (pane + spandrel * 0.6) * mix(0.24, 1.0, fres) * (1.0 - 0.75 * uNight);
-          // (Without the scene's sky light, on the phone tiers, the reflection carries more of the look.)
-          totalEmissiveRadiance += skyC * glassAmt * mix(0.85, 1.1, paneSeed) * uReflBoost;
+          totalEmissiveRadiance += skyC * (glazing + (1.0 - win) * 0.5) * mix(0.24, 1.0, fres) * (1.0 - 0.8 * uDark) * uReflBoost * 0.6;
         }
-        // Street level: shop fronts spill warm light while the shops are open;
-        // podiums carry a lit sign band above them (off late at night).
-        if (vWPos.y > 0.4 && vWPos.y < 4.4) totalEmissiveRadiance += vec3(1.0, 0.8, 0.55) * (0.35 + 0.65 * step(0.4, wh(vec3(sd, floor(u / 6.0), 9.0)))) * uNight * (0.15 + 0.4 * uShops) * (1.0 - tiny * 0.5);
-        if (podium && vWPos.y > 4.7 && vWPos.y < 5.9) { float sg = step(0.35, wh(vec3(sd, floor(u / 7.0), 4.0))) * box(vec2(fract(u / 7.0), (vWPos.y - 4.7) / 1.2), vec2(0.12, 0.15), vec2(0.88, 0.85), vec2(0.02));
-          vec3 sc = wh(vec3(sd, floor(u / 7.0), 6.0)) < 0.5 ? vec3(1.0, 0.86, 0.6) : vec3(0.6, 0.85, 1.0);
-          totalEmissiveRadiance += sc * sg * uShops * (0.6 + 0.9 * uNight); }
-        // Glass reflects between the lit panes; masonry is darker in its reveals.
-        diffuseColor.rgb *= glass ? 1.0 : georgian ? mix(1.0, 0.25, pane) : mix(1.0, 0.35, pane);
+        // Podiums carry a lit sign band over their shop fronts (off late at night).
+        if (podium && rel > 4.7 && rel < 5.9) { float sg = step(0.35, h3(sd, floor(along / 7.0) + 32768.0, 4.0)) * box(vec2(fract(along / 7.0), (rel - 4.7) / 1.2), vec2(0.12, 0.15), vec2(0.88, 0.85), vec2(0.02));
+          vec3 sc = h3(sd, floor(along / 7.0) + 32768.0, 6.0) < 0.5 ? vec3(1.0, 0.86, 0.6) : vec3(0.6, 0.85, 1.0);
+          totalEmissiveRadiance += sc * sg * uShops * (0.6 + 0.9 * uDark); }
+        // Shops close late at night: their windows dim with the hour.
+        totalEmissiveRadiance *= 1.0 - shop * (1.0 - (0.35 + 0.65 * uShops)) * glazing;
+        // The crown LED band (kingdom-look.js reelCrown): one band 1.6 m under the top, its colour from the seed.
+        if (vCrown > 0.5) { float band = pgLine(abs(top - ${(CROWN.below - CROWN.height / 2).toFixed(3)}), ${(CROWN.height / 2).toFixed(3)}, fwidth(top) * 0.75 + 1e-4);
+          totalEmissiveRadiance += PG_CROWN[int(clamp(vCrown - 1.0, 0.0, 6.0))] * band * mix(0.6, 4.5, uDark); }
+      } else if (roof) {
+        // Skylights and roof lights glowing here and there (seen from above, bare dark roofs read as empty).
+        vec2 rc = floor(vWPos.xz / 7.0); vec2 rl = (fract(vWPos.xz / 7.0) - 0.5) * 7.0;
+        float aaR = fwidth(vWPos.x) * 0.75;
+        float sk = (1.0 - smoothstep(0.77 - aaR, 0.77 + aaR, length(rl))) * step(h3(rc.x + 8192.0, rc.y + 8192.0, sd), 0.3);
+        totalEmissiveRadiance += vec3(1.0, 0.84, 0.6) * sk * 2.2 * uDark * (1.0 - smoothstep(0.3, 1.2, aaR));
       }`);
   };
-  m.customProgramCacheKey = () => `pg1-facade-v2-${reflective ? 1 : 0}${detail ? '-d' : ''}`;
+  m.customProgramCacheKey = () => `pg1-facade-v3-${reflective ? 1 : 0}${detail ? '-d' : ''}${interior ? '-i' : ''}`;
   return m;
 }
 
@@ -298,6 +372,132 @@ function streakTexture(THREE) {
 import { footprint } from './kingdom-flight.js';
 import { buildEmblem, buildHologram, brandCanvas } from './kingdom-emblem.js';
 import { billboardLines } from './kingdom-data.js';
+import { WINDOW_STYLE, STOREY, OCCUPANCY, CROWN, CROWN_PALETTE, HASH_GLSL, reelSetback, reelCrown, SETBACK, NIGHT_SKY } from './kingdom-look.js';
+
+// The road paint's quads (pg1_filler.lane_markings): for each straight road
+// within `radius` of the tower, solid edge lines and a dashed centre line,
+// clipped to the radius. Pure geometry: one BufferGeometry, y = LANE_Y.
+export const LANE_PAINT = Object.freeze({ dash: 3, gap: 6, line: 0.15, edgeIn: 0.7, y: 0.055 });
+export function lanePaintRoads({ radius = 1600, grid = 160, roadW = 16 } = {}) {
+  const roads = [];
+  for (let k = -12; k <= 12; k++) {
+    const x = k * grid;
+    if (Math.abs(x) <= radius) {
+      roads.push({ axis: 'z', c: x, from: Math.max(-4500, -radius), to: Math.min(RIVER.z - RIVER.half, radius), w: roadW });
+      roads.push({ axis: 'z', c: x, from: Math.max(RIVER.z + RIVER.half, -radius), to: Math.min(4500, radius), w: roadW });
+    }
+    const z = k * grid - 40;
+    if (!inRiver(z) && Math.abs(z) <= radius) roads.push({ axis: 'x', c: z, from: -radius, to: radius, w: roadW });
+  }
+  return roads.filter((r) => r.to - r.from >= 20);
+}
+export function lanePaintGeometry(THREE, opts = {}) {
+  const P = LANE_PAINT; const pos = [];
+  const quad = (axis, c0, c1, a0, a1) => {
+    // axis 'x': along x from a0 to a1, across z from c0 to c1; 'z' the other way.
+    const pts = axis === 'x' ? [[a0, c0], [a0, c1], [a1, c1], [a1, c0]] : [[c0, a0], [c1, a0], [c1, a1], [c0, a1]];
+    // Two triangles facing up (+y).
+    for (const i of [0, 1, 2, 0, 2, 3]) pos.push(pts[i][0], P.y, pts[i][1]);
+  };
+  for (const r of lanePaintRoads(opts)) {
+    const e = r.w / 2 - P.edgeIn;
+    for (const off of [-e, e]) quad(r.axis, r.c + off - P.line / 2, r.c + off + P.line / 2, r.from + 4, r.to - 4);
+    for (let t = r.from + 6; t + P.dash < r.to - 6; t += P.dash + P.gap) quad(r.axis, r.c - P.line / 2, r.c + P.line / 2, t, t + P.dash);
+  }
+  const g = new THREE.BufferGeometry();
+  const arr = new Float32Array(pos);
+  // Wind each triangle so it faces up whichever axis it runs along.
+  for (let i = 0; i < arr.length; i += 9) {
+    const ux = arr[i + 3] - arr[i]; const uz = arr[i + 5] - arr[i + 2]; const vx = arr[i + 6] - arr[i]; const vz = arr[i + 8] - arr[i + 2];
+    if (uz * vx - ux * vz < 0) { for (let k = 0; k < 3; k++) { const t = arr[i + 3 + k]; arr[i + 3 + k] = arr[i + 6 + k]; arr[i + 6 + k] = t; } }
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const nor = new Float32Array(arr.length); for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.computeBoundingSphere();
+  return g;
+}
+
+// Far traffic (the reel's pg1_filler.Traffic): cars on the roads beyond the
+// simulated network (kingdom-traffic.js), left-hand traffic as in Ireland,
+// each at its own steady speed (9-15 m/s), gaps of 22-70 m, headlights white
+// and tail lights red. One instanced mesh moved in its vertex shader by the
+// clock: no work on the CPU per frame. Cars inside `hide` (the simulated
+// network) or within 120 m of the camera are folded away.
+export const FAR_TRAFFIC = Object.freeze({ gapMin: 22, gapMax: 70, vMin: 9, vMax: 15, lane: 3.2, camClear: 120 });
+// hide: [halfX, z0, z1] of the simulated network: a road's stretch inside
+// it is left to the simulation (each car runs and wraps on its own stretch).
+export function farTrafficCars({ radius = 1800, grid = 160, roadW = 16, seed = 23, hide = null, spread = 1 } = {}) {
+  const r = rng(seed); const cars = [];
+  const runs = [];
+  for (const road of lanePaintRoads({ radius, grid, roadW })) {
+    const inside = hide && (road.axis === 'x' ? road.c > hide[1] && road.c < hide[2] : Math.abs(road.c) < hide[0]);
+    if (!inside) { runs.push(road); continue; }
+    const [a0, a1] = road.axis === 'x' ? [-hide[0], hide[0]] : [hide[1], hide[2]];
+    if (a0 - road.from >= 60) runs.push({ ...road, to: Math.min(road.to, a0) });
+    if (road.to - a1 >= 60) runs.push({ ...road, from: Math.max(road.from, a1) });
+  }
+  for (const road of runs) {
+    const len = road.to - road.from;
+    for (const dir of [1, -1]) {
+      let s0 = r() * 60;
+      while (s0 < len) { cars.push({ axis: road.axis, from: road.from, len, c: road.c, dir, s0, v: FAR_TRAFFIC.vMin + r() * (FAR_TRAFFIC.vMax - FAR_TRAFFIC.vMin), paint: r() }); s0 += (FAR_TRAFFIC.gapMin + r() * (FAR_TRAFFIC.gapMax - FAR_TRAFFIC.gapMin)) * spread; }
+    }
+  }
+  return cars;
+}
+function farTrafficMesh(THREE, cars, { lean = false, hide = [0, 0, 0, 0] } = {}) {
+  // One car along +x: body and cabin (paint), headlights (white), tail lights (red); lean: one bar each end.
+  const parts = [];
+  const bx = (cx, cy, cz, w, h, d, kind) => { const g = new THREE.BoxGeometry(w, h, d).toNonIndexed(); g.translate(cx, cy, cz); parts.push([g, kind]); };
+  bx(0, 0.42, 0, 4.4, 0.75, 1.8, 0); if (!lean) bx(-0.2, 1.07, 0, 2.4, 0.55, 1.6, 0);
+  // The lamps as one bar each end (at this distance a pair reads as one light).
+  bx(2.22, 0.6, 0, 0.08, 0.2, 1.55, 1); bx(-2.22, 0.7, 0, 0.08, 0.16, 1.55, 2);
+  const n = parts.reduce((k, [g]) => k + g.attributes.position.count, 0);
+  const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); const glow = new Float32Array(n * 3); const col = new Float32Array(n * 3); let o = 0;
+  for (const [g, kind] of parts) {
+    pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3);
+    const gc = kind === 1 ? [1.0, 0.92, 0.8] : kind === 2 ? [1.0, 0.05, 0.02] : [0, 0, 0];
+    const cc = kind === 0 ? [1, 1, 1] : [0.05, 0.05, 0.05];
+    for (let i = 0; i < g.attributes.position.count; i++) { glow.set(gc, (o + i) * 3); col.set(cc, (o + i) * 3); }
+    o += g.attributes.position.count; g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('aGlow', new THREE.BufferAttribute(glow, 3));
+  const a = new Float32Array(cars.length * 4); const b = new Float32Array(cars.length * 4);
+  cars.forEach((c, i) => { a.set([c.from, c.len, c.s0, c.v * c.dir], i * 4); b.set([c.axis === 'x' ? 0 : 1, c.c - c.dir * FAR_TRAFFIC.lane * (c.axis === 'x' ? 1 : -1), 0, 0], i * 4); });
+  geo.setAttribute('aRun', new THREE.InstancedBufferAttribute(a, 4)); geo.setAttribute('aLane', new THREE.InstancedBufferAttribute(b, 4));
+  const uniforms = { uTime: { value: 0 }, uGlow: { value: 0.3 }, uHide: { value: new THREE.Vector4(...hide) } };
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.2 });
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aRun;\nattribute vec4 aLane;\nattribute vec3 aGlow;\nvarying vec3 vGlow;\nuniform float uTime;\nuniform vec4 uHide;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vGlow = aGlow;
+        float sgn = aRun.w < 0.0 ? -1.0 : 1.0;
+        float along = aRun.x + mod(aRun.z + abs(aRun.w) * uTime, aRun.y);
+        if (sgn < 0.0) along = aRun.x + aRun.y - (along - aRun.x);
+        vec2 fwd = aLane.x < 0.5 ? vec2(sgn, 0.0) : vec2(0.0, sgn);
+        vec2 at = aLane.x < 0.5 ? vec2(along, aLane.y) : vec2(aLane.y, along);
+        vec2 p2 = at + fwd * transformed.x + vec2(-fwd.y, fwd.x) * transformed.z;
+        float gone = (abs(at.x) < uHide.x && at.y > uHide.y && at.y < uHide.z) || distance(at, cameraPosition.xz) < ${FAR_TRAFFIC.camClear.toFixed(1)} ? 1.0 : 0.0;
+        transformed = vec3(p2.x, transformed.y - gone * 400.0, p2.y);
+        objectNormal = vec3(objectNormal.x * fwd.x - objectNormal.z * fwd.y, objectNormal.y, objectNormal.x * fwd.y + objectNormal.z * fwd.x);`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow;\nuniform float uGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * uGlow;');
+    sh.uniforms.uGlow = uniforms.uGlow;
+  };
+  mat.customProgramCacheKey = () => 'pg1-far-traffic';
+  const mesh = new THREE.InstancedMesh(geo, mat, cars.length);
+  // Each instance's own place comes from the shader: the instance matrices stay identity; per-car paint colour.
+  const palette = [[0.02, 0.02, 0.022], [0.6, 0.6, 0.62], [0.75, 0.75, 0.78], [0.12, 0.13, 0.16], [0.35, 0.03, 0.03], [0.03, 0.08, 0.25], [0.25, 0.25, 0.27], [0.5, 0.45, 0.38], [0.9, 0.9, 0.9]];
+  const c3 = new THREE.Color();
+  cars.forEach((c, i) => { const p = palette[Math.floor(c.paint * palette.length)]; mesh.setColorAt(i, c3.setRGB(p[0], p[1], p[2])); });
+  mesh.frustumCulled = false; mesh.name = 'far-traffic';
+  mesh.userData.uniforms = uniforms;
+  return mesh;
+}
 
 export function buildWorld(THREE, scene, settings, { waterMaterial = null, Reflector = null, brand = null, detail: facadeDetail = null } = {}) {
   const legacy = !!settings.legacy;
@@ -324,6 +524,8 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     warmLamp: new THREE.MeshBasicMaterial({ color: 0xffd9a0 }),
     aircraft: new THREE.MeshBasicMaterial({ color: 0xff6a1a }),
     marking: new THREE.MeshBasicMaterial({ color: 0xcfcab8 }),
+    // Road paint (the reel's: a light, matt paint lit by the street lights).
+    lanePaint: new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.55, 0.54, 0.5), roughness: 0.55, emissive: new THREE.Color().setRGB(0.55, 0.54, 0.5), emissiveIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     barrier: new THREE.MeshBasicMaterial({ color: 0xfff1b8, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
   };
   // The phone tiers have no sky-light pass: a small baked sky for the glass.
@@ -335,7 +537,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     g.fillStyle = gr; g.fillRect(0, 0, 256, 128);
     bakedSky = new THREE.CanvasTexture(cv); bakedSky.mapping = THREE.EquirectangularReflectionMapping; bakedSky.colorSpace = THREE.SRGBColorSpace;
   }
-  const facade = facadeMaterial(THREE, { reflective, envMap: bakedSky, detail: facadeDetail });
+  const facade = facadeMaterial(THREE, { reflective, envMap: bakedSky, detail: facadeDetail, interior: !settings.coarse && !legacy });
   const leafWind = { uTime: { value: 0 }, uWind: { value: 0 } };
   const root = named(new THREE.Group(), 'pg1-city');
   scene.add(root);
@@ -345,9 +547,39 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const obstacles = [];
 
   // --- ground: both banks, the river between ---
-  const north = 4500 + RIVER.z - RIVER.half; const south = 4500 - RIVER.z - RIVER.half;
-  for (const [depth, cz] of [[north, (RIVER.z - RIVER.half - 4500) / 2], [south, (RIVER.z + RIVER.half + 4500) / 2]]) {
-    const ground = named(new THREE.Mesh(new THREE.PlaneGeometry(9000, depth), mats.concrete), 'ground');
+  // Past the modelled city (the reel's asphalt): the suburbs go on to the
+  // horizon at night, a street grid every 90 m with a lamp every 24 m and
+  // windows as small warm points, fading in from 700 to 1500 m out.
+  const groundMat = mats.concrete.clone();
+  const groundU = { uDark: { value: 0 } };
+  groundMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, groundU);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPgG;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPgG = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPgG;\nuniform float uDark;\n' + HASH_GLSL)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        float far = smoothstep(700.0, 1500.0, length(vPgG.xz));
+        if (far > 0.0 && uDark > 0.01) {
+          vec2 q = vPgG.xz;
+          float aw = max(fwidth(q.x), fwidth(q.y));
+          // A lamp every 24 m along streets every 90 m (each way).
+          vec2 a = abs(fract(q / 90.0) - 0.5) * 90.0; vec2 b = abs(fract(q / 24.0) - 0.5) * 24.0;
+          float lw = max(0.9, aw * 0.7);
+          float lamp = max((1.0 - step(lw, a.x)) * (1.0 - step(lw, b.y)), (1.0 - step(lw, a.y)) * (1.0 - step(lw, b.x)));
+          // Windows and yards: a warm point in some 18 m cells, in lit districts.
+          vec2 c = floor(q / 18.0); vec2 l = fract(q / 18.0) - 0.5;
+          float pt = (1.0 - step(max(0.07, aw / 18.0), length(l))) * step(h3(c.x + 65536.0, c.y + 65536.0, 7.0), 0.35) * step(0.42, h3(floor(q.x / 800.0) + 512.0, floor(q.y / 800.0) + 512.0, 9.0));
+          vec3 warm = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.85, 0.65), h3(c.x + 65536.0, c.y + 65536.0, 3.0));
+          totalEmissiveRadiance += warm * max(lamp * 6.0, pt * 8.0) * far * uDark * min(1.0, 0.9 / max(aw, 0.9));
+        }
+      }`);
+  };
+  groundMat.customProgramCacheKey = () => 'pg1-ground-suburbs';
+  // The ground (and the river) reach past the camera's far plane, so their
+  // edge is never on screen (as the reel's render, cycles-reel/nov24-render).
+  const north = GROUND_HALF + RIVER.z - RIVER.half; const south = GROUND_HALF - RIVER.z - RIVER.half;
+  for (const [depth, cz] of [[north, (RIVER.z - RIVER.half - GROUND_HALF) / 2], [south, (RIVER.z + RIVER.half + GROUND_HALF) / 2]]) {
+    const ground = named(new THREE.Mesh(new THREE.PlaneGeometry(GROUND_HALF * 2, depth), groundMat), 'ground');
     ground.rotation.x = -Math.PI / 2; ground.position.z = cz; ground.receiveShadow = !!settings.shadows; root.add(ground);
   }
   const plaza = named(new THREE.Mesh(new THREE.CircleGeometry(PLAZA_R, 64), mats.plaza), 'plaza');
@@ -376,21 +608,21 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       vertexShader: base.vertexShader.replace('#include <logdepthbuf_pars_vertex>', '#include <logdepthbuf_pars_vertex>\n#include <fog_pars_vertex>').replace('gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );', 'vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );\n\t\t\tgl_Position = projectionMatrix * mvPosition;\n\t\t\t#include <fog_vertex>'),
       fragmentShader: base.fragmentShader.replace('#include <logdepthbuf_pars_fragment>', '#include <logdepthbuf_pars_fragment>\n#include <fog_pars_fragment>').replace('#include <colorspace_fragment>', '#include <colorspace_fragment>\n\t\t\t#include <fog_fragment>')
     };
-    mirror = named(new Reflector(new THREE.PlaneGeometry(9000, RIVER.half * 2), { textureWidth: 1024, textureHeight: 512, color: 0x46546a, shader: foggedShader }), 'river-mirror');
+    mirror = named(new Reflector(new THREE.PlaneGeometry(GROUND_HALF * 2, RIVER.half * 2), { textureWidth: 1024, textureHeight: 512, color: 0x46546a, shader: foggedShader }), 'river-mirror');
     mirror.material.fog = true;
     mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, -3.3, RIVER.z); root.add(mirror);
   }
   if (!riverMat) riverMat = new THREE.MeshStandardMaterial({ color: 0x2c4c6c, roughness: 0.25, metalness: 0.1, emissive: 0x16243a, emissiveIntensity: 0.6 });
   if (waterMaterial && waterMaterial.uniforms) { waterMaterial.uniforms.uIslandCount.value = 0; waterMaterial.uniforms.uFoam.value = 0; waterMaterial.uniforms.uDeep.value.set(0x0b1f33); waterMaterial.uniforms.uShallow.value.set(0x173e57); }
-  const river = named(new THREE.Mesh(new THREE.PlaneGeometry(9000, RIVER.half * 2), riverMat), 'river');
+  const river = named(new THREE.Mesh(new THREE.PlaneGeometry(GROUND_HALF * 2, RIVER.half * 2), riverMat), 'river');
   river.rotation.x = -Math.PI / 2; river.position.set(0, -3.2, RIVER.z);
   if (mirror) { river.material = riverMat.clone ? riverMat.clone() : riverMat; river.material.transparent = true; river.material.opacity = 0.45; river.material.depthWrite = false; if (river.material.uniforms) river.visible = false; }
   root.add(river);
   // Stone embankments with railings and lamps.
   for (const side of [-1, 1]) {
-    const bank = named(new THREE.Mesh(new THREE.BoxGeometry(9000, 4.4, 2.4), mats.stone), 'embankment');
+    const bank = named(new THREE.Mesh(new THREE.BoxGeometry(GROUND_HALF * 2, 4.4, 2.4), mats.stone), 'embankment');
     bank.position.set(0, -2, RIVER.z + side * RIVER.half); root.add(bank);
-    const rail = named(new THREE.Mesh(new THREE.BoxGeometry(9000, 0.12, 0.12), mats.steel), 'embankment-railing'); rail.position.set(0, 1.1, RIVER.z + side * (RIVER.half - 0.6)); root.add(rail);
+    const rail = named(new THREE.Mesh(new THREE.BoxGeometry(GROUND_HALF * 2, 0.12, 0.12), mats.steel), 'embankment-railing'); rail.position.set(0, 1.1, RIVER.z + side * (RIVER.half - 0.6)); root.add(rail);
   }
   const postN = phone ? 200 : 600;
   const posts = named(new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 1.1, 0.12), mats.steel, postN), 'embankment-railing');
@@ -416,14 +648,21 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     const z = k * GRID - 40;
     if (!inRiver(z)) { const ew = named(new THREE.Mesh(new THREE.PlaneGeometry(9000, ROAD_W), mats.asphalt), 'road'); ew.rotation.x = -Math.PI / 2; ew.position.set(0, 0.03, z); root.add(ew); }
   }
-  const dashes = [];
-  for (let k = -5; k <= 5; k++) for (let d = -800; d <= 800; d += 12) { if (!inRiver(d)) dashes.push([k * GRID, d, 0]); const z = k * GRID - 40; if (!inRiver(z)) dashes.push([d, z, Math.PI / 2]); }
-  // Flat geometry, then a turn about Y only (turning about X after Y stood
-  // the east-west dashes on edge).
-  const dashGeo = new THREE.PlaneGeometry(0.25, 4); dashGeo.rotateX(-Math.PI / 2);
-  const dashMesh = named(new THREE.InstancedMesh(dashGeo, mats.marking, dashes.length), 'lane-markings');
-  dashes.forEach(([x, z, ry], i) => set(dashMesh, i, x, 0.06, z, 1, 1, 1, ry));
-  root.add(dashMesh);
+  // Road paint as the reel's (pg1_filler.lane_markings): on every road a
+  // dashed centre line (3 m on, 6 m off) and solid edge lines 0.7 m in from
+  // the kerb, 15 cm wide, a hair above the asphalt; one merged mesh (one draw
+  // call), out to LANE_PAINT_R (less on a phone, where the fog takes it).
+  const lanePaint = named(new THREE.Mesh(lanePaintGeometry(THREE, { radius: legacy ? 700 : phone ? 900 : 1600, grid: GRID, roadW: ROAD_W }), mats.lanePaint), 'lane-markings');
+  lanePaint.receiveShadow = !!settings.shadows;
+  root.add(lanePaint);
+  // Far traffic on the roads beyond the simulated network (desktop: out to
+  // 1.6 km; a phone's Medium: 1 km, no cabins, gaps 1.4x; Low: none).
+  // The simulated network (kingdom-life.js createTraffic): 6 columns and 4 rows
+  // each side of the river on a computer, 4 and 3 on a phone.
+  const simCols = phone ? 4 : 6; const simRows = phone ? 3 : 4;
+  const simRect = [simCols * GRID + ROAD_W, -(simRows * GRID + 40 + ROAD_W), RIVER.z + RIVER.half + simRows * GRID + ROAD_W];
+  const farTraffic = legacy ? null : farTrafficMesh(THREE, farTrafficCars({ radius: phone ? 1000 : 1600, grid: GRID, roadW: ROAD_W, hide: simRect, spread: phone ? 1.4 : 1 }), { lean: phone, hide: [...simRect, 0] });
+  if (farTraffic) root.add(farTraffic);
   // --- the skyline ---
   const r = rng(7);
   const lots = [];
@@ -475,6 +714,18 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     const a = r() * Math.PI * 2; const d = 600 + Math.pow(r(), 0.7) * 2400;
     tryLot({ ring: 'far', x: Math.sin(a) * d, z: -Math.cos(a) * d, w: 18 + r() * 26, d: 18 + r() * 26, h: 12 + r() * (d < 1200 ? 70 : 40), shape: r() < 0.85 ? 'box' : 'round', style: r() < 0.6 ? STYLES.glass : r() < 0.5 ? STYLES.stone : STYLES.brick });
   }
+  // Never into another tower: a near or mid-rise lot that overlaps an
+  // earlier one is dropped (a twisted tower's corners swing out to half its
+  // diagonal, so every lot is taken at that radius, podiums included; the
+  // shops are placed by the reserve). Done after placement so the rest of the
+  // skyline keeps its layout (the reel's skyline, cycles-reel/nov24-render).
+  {
+    const rad = (q) => Math.hypot(q.w, q.d) * (q.ring === 'near' && q.h > 70 ? 1.35 : 1) / 2;
+    const tower = (q) => (q.ring === 'near' || q.ring === 'mid') && !q.kind;
+    const kept = [];
+    for (const l of lots) if (!tower(l) || !kept.some((q) => tower(q) && Math.hypot(l.x - q.x, l.z - q.z) < rad(l) + rad(q) + 4)) kept.push(l);
+    lots.length = 0; lots.push(...kept);
+  }
   const geos = {
     box: (() => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); return g; })(),
     round: (() => { const g = new THREE.CylinderGeometry(0.5, 0.5, 1, legacy ? 8 : phone ? 12 : 24, 1, legacy); g.translate(0, 0.5, 0); return g; })(),
@@ -483,11 +734,15 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     crown: wedge(THREE)
   };
   const parts = { box: [], round: [], taper: [], twist: [], crown: [] };
+  // Each part's facade seed counts its kind's parts as the reel's skyline
+  // did (a former stacked "setback" lot took three box seeds), so every
+  // building keeps the seed, and so the look, it has in the reel.
+  const seq = { box: 0, round: 0, taper: 0, twist: 0, crown: 0 };
   const detail = { podiums: [], lots: [] };
   const roofSpots = [];
   for (const l of lots) {
     const ry = (l.seed % 1) * 0.3;
-    const add = (kind, x, y, z, w, h, d, extra = {}) => { parts[kind].push({ x, y, z, w, h, d, ry, seed: l.seed + parts[kind].length * 0.01, style: l.style, ...extra }); const f = footprint(w, d, ry, kind); obstacles.push({ x, z, hw: f.hw, hd: f.hd, top: y + h }); };
+    const add = (kind, x, y, z, w, h, d, extra = {}, skip = 0) => { const part = { x, y, z, w, h, d, ry, seed: l.seed + seq[kind] * 0.01, style: l.style, ...extra }; part.aSeed = Math.floor(part.seed * 100) % 997; parts[kind].push(part); seq[kind] += 1 + skip; const f = footprint(w, d, ry, kind); obstacles.push({ x, z, hw: f.hw, hd: f.hd, top: y + h }); return part; };
     // A podium at street level under the tall ones.
     let base = 0;
     if (l.ring === 'near' && l.h > 70) { add('box', l.x, 0, l.z, l.w * 1.35, 9, l.d * 1.35, { style: STYLES.podium }); base = 9; detail.podiums.push({ x: l.x, z: l.z, w: l.w * 1.35, d: l.d * 1.35, ry }); }
@@ -495,23 +750,43 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     if (l.kind) { detail.podiums.push({ x: l.x, z: l.z, w: l.w, d: l.d, ry, kind: l.kind }); if (l.kind === 'mall') add('box', l.x, l.h, l.z, l.w * 0.45, 7, l.d * 0.4, { style: STYLES.glass }); }
     if (l.ring === 'near' || l.ring === 'mid' || l.ring === 'river') detail.lots.push(l);
     const h = l.h - base;
-    if (l.shape === 'setback') {
-      add('box', l.x, base, l.z, l.w, h * 0.5, l.d);
-      add('box', l.x, base + h * 0.5, l.z, l.w * 0.78, h * 0.3, l.d * 0.78);
-      add('box', l.x, base + h * 0.8, l.z, l.w * 0.55, h * 0.2, l.d * 0.55);
+    // No stacked tiers: a "setback" lot rises straight as one box (it keeps
+    // the three seeds its tiers had). A glass or metal box tower over 80 m
+    // takes one slender setback on 30% of them, as the reel (kingdom-look.js
+    // reelSetback): its top 16%, inset 7% each side.
+    let inset = 1;
+    if (l.shape === 'setback' || l.shape === 'box') {
+      const b = add('box', l.x, base, l.z, l.w, h, l.d, {}, l.shape === 'setback' ? 2 : 0);
+      if (reelSetback({ kind: 'box', x: b.x, z: b.z, h: b.h, seed: b.aSeed, style: b.style })) {
+        inset = 1 - 2 * SETBACK.inset; b.h = h * (1 - SETBACK.topFrac);
+        const tp = { ...b, y: base + b.h, h: h * SETBACK.topFrac, w: l.w * inset, d: l.d * inset, setbackTop: true };
+        parts.box.push(tp); l.setback = true;
+      }
+    } else if (l.shape === 'twist') {
+      // Twisted on a square plan: scaled unevenly, a twist shears into broken-looking slabs.
+      const side = Math.min(l.w, l.d); add('twist', l.x, base, l.z, side, h, side);
     } else add(l.shape, l.x, base, l.z, l.w, h, l.d);
     const top = l.h;
-    if (l.ring === 'near' && (l.shape === 'box' || l.shape === 'setback') && r() < 0.35) { const cw = l.w * (l.shape === 'setback' ? 0.55 : 1); const cr = { x: l.x, y: top, z: l.z, w: cw, h: 10 + r() * 10, d: l.d * (l.shape === 'setback' ? 0.55 : 1), ry, seed: l.seed + 9, style: STYLES.glass }; parts.crown.push(cr); const f = footprint(cr.w, cr.d, ry); obstacles.push({ x: cr.x, z: cr.z, hw: f.hw, hd: f.hd, top: cr.y + cr.h }); }
-    if (top > 55 || l.ring === 'mid') roofSpots.push({ x: l.x, y: top, z: l.z, h: top, w: Math.min(l.w, l.d) * (l.shape === 'setback' ? 0.55 : l.shape === 'taper' ? 0.5 : 0.8), ring: l.ring });
+    if (l.ring === 'near' && (l.shape === 'box' || l.shape === 'setback') && r() < 0.35) { const cw = l.w * inset; const cr = { x: l.x, y: top, z: l.z, w: cw, h: 10 + r() * 10, d: l.d * inset, ry, seed: l.seed + 9, style: STYLES.glass }; cr.aSeed = Math.floor(cr.seed * 100) % 997; parts.crown.push(cr); const f = footprint(cr.w, cr.d, ry); obstacles.push({ x: cr.x, z: cr.z, hw: f.hw, hd: f.hd, top: cr.y + cr.h }); }
+    if (top > 55 || l.ring === 'mid') roofSpots.push({ x: l.x, y: top, z: l.z, h: top, w: Math.min(l.w, l.d) * inset * (l.shape === 'taper' ? 0.5 : 0.8), ring: l.ring });
   }
   for (const [kind, list] of Object.entries(parts)) {
     if (!list.length) continue;
     const geo = geos[kind].clone();
-    const seeds = new Float32Array(list.length); const styles = new Float32Array(list.length);
+    const seeds = new Float32Array(list.length); const styles = new Float32Array(list.length); const crowns = new Float32Array(list.length);
     const mesh = named(new THREE.InstancedMesh(geo, facade, list.length), `skyline-${kind}`);
-    list.forEach((b, i) => { set(mesh, i, b.x, b.y, b.z, b.w, b.h, b.d, b.ry); seeds[i] = Math.floor(b.seed * 100) % 997; styles[i] = b.style; });
+    list.forEach((b, i) => {
+      set(mesh, i, b.x, b.y, b.z, b.w, b.h, b.d, b.ry); seeds[i] = b.aSeed; styles[i] = b.style;
+      // The crown LED band (the reel's _crown), from the whole tower's height;
+      // on a setback tower it rings the top tier.
+      if (kind === 'crown' || b.setbackTop) return;
+      const topTier = list[i + 1] && list[i + 1].setbackTop ? list[i + 1] : null;
+      const band = reelCrown({ kind, x: b.x, z: b.z, h: b.h + (topTier ? topTier.h : 0), seed: b.aSeed, style: b.style });
+      if (topTier) crowns[i + 1] = band; else crowns[i] = band;
+    });
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
     geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(styles, 1));
+    geo.setAttribute('aCrown', new THREE.InstancedBufferAttribute(crowns, 1));
     mesh.castShadow = !!settings.shadows; mesh.receiveShadow = !!settings.shadows;
     root.add(mesh);
   }
@@ -553,7 +828,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       if (glassTower && dr() < 0.45) {
         // Vertical fins on the street faces, every 3 m.
         const n = Math.floor(l.w / 3);
-        for (let i = 0; i <= n; i++) for (const side of [-1, 1]) fins.push({ ...turn(l, -l.w / 2 + i * (l.w / n), side * (l.d / 2 + 0.25), lry), h: Math.min(l.h, 160) * (l.shape === 'setback' ? 0.5 : 1) });
+        for (let i = 0; i <= n; i++) for (const side of [-1, 1]) fins.push({ ...turn(l, -l.w / 2 + i * (l.w / n), side * (l.d / 2 + 0.25), lry), h: Math.min(l.h, 160) * (l.setback ? 1 - SETBACK.topFrac : 1) });
       }
       if ((l.style === STYLES.brick || l.style === STYLES.stone || (l.style === STYLES.glass && l.ring === 'mid')) && l.ring !== 'river' && dr() < 0.55) {
         // Balconies on the residential blocks: a slab and a glass rail per bay and floor.
@@ -675,8 +950,9 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const tipY = PODIUM_H + SPIRE_H + 12;
   const mast = named(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.6, 22, 6), mats.steel), 'tower-mast'); mast.position.y = tipY - 11; keep.add(mast);
   const beaconMat = new THREE.MeshBasicMaterial({ color: GOLD });
-  const tip = named(new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), beaconMat), 'tower-beacon'); tip.position.y = tipY; keep.add(tip);
-  const tipHalo = named(new THREE.Mesh(new THREE.SphereGeometry(9, 16, 12), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })), 'tower-beacon-halo'); tipHalo.position.y = tipY; keep.add(tipHalo);
+  // The beacon at the tip: a lamp (the reel's 0.45 of the old 4.4 m ball, which read as a white ball close up).
+  const tip = named(new THREE.Mesh(new THREE.SphereGeometry(1.0, 16, 12), beaconMat), 'tower-beacon'); tip.position.y = tipY; keep.add(tip);
+  const tipHalo = named(new THREE.Mesh(new THREE.SphereGeometry(4, 16, 12), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })), 'tower-beacon-halo'); tipHalo.position.y = tipY; keep.add(tipHalo);
   // PG1's emblem, from the brand asset (kingdom-emblem.js): a large 3D
   // shield on the crown facing east (the hero shot) and south, a hologram
   // above the beacon at night, and the shield projected softly on the glass.
@@ -873,7 +1149,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // (Legacy phone: six, the most approvals that usually wait.)
   // Six on Low and on a phone's Medium (settings.leanCity), twelve elsewhere.
   for (const spot of tall.slice(0, legacy || settings.leanCity ? 6 : 12)) {
-    const fire = named(new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 10), new THREE.MeshStandardMaterial({ color: 0x2a1a10, emissive: 0xffb300, emissiveIntensity: 0, roughness: 1 })), 'rooftop-beacon');
+    const fire = named(new THREE.Mesh(new THREE.SphereGeometry(1.0, 12, 10), new THREE.MeshStandardMaterial({ color: 0x2a1a10, emissive: 0xffb300, emissiveIntensity: 0, roughness: 1 })), 'rooftop-beacon');
     fire.position.set(spot.x - spot.w * 0.2, spot.y + 3, spot.z + spot.w * 0.2);
     root.add(fire);
     beacons.push({ fire, bearing: Math.atan2(spot.x, -spot.z), lit: 0, goal: 0 });
@@ -963,7 +1239,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const gradU = { uFog: { value: new THREE.Color(0x2a3550) }, uTop: { value: new THREE.Color(0x0e1a36) }, uMid: { value: new THREE.Color(0x3a4f86) }, uHorizon: { value: new THREE.Color(0xf09a5a) }, uSunDir: { value: new THREE.Vector3(-1, 0.05, 0) }, uGlow: { value: new THREE.Color(0xffc27a) } };
   const sky = named(new THREE.Mesh(new THREE.SphereGeometry(7000, 32, 16), new THREE.ShaderMaterial({
     uniforms: gradU, side: THREE.BackSide, depthWrite: false, fog: false,
-    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }',
+    vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }',
     fragmentShader: 'uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); gl_FragColor = vec4(c, 1.0); }'
   })), 'sky');
   scene.add(sky);
@@ -992,6 +1268,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
 
   const tmp = new THREE.Vector3();
   const cool = new THREE.Color(0x9fb8ff);
+  const nightC = new THREE.Color();
   const env = { night: 0 };
   let emblemPulse = 0; let emblemLit = 1;
   let cloudLag = 0;
@@ -1069,15 +1346,16 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       sun.target.position.set(0, 0, 0);
       const moon = night === null ? 1 - light : night;
       const lit = lamps === null ? Math.max(dusk, moon) : lamps;
-      sun.intensity = 2.3 * light * (1 - storm * 0.55) * (0.85 + 0.15 * sunny) + 0.25 * moon;
+      sun.intensity = 2.3 * light * (1 - storm * 0.55) * (0.85 + 0.15 * sunny) + 0.12 * moon;
       // Crisp shadows under a clear sky, soft under cloud.
       if (sun.shadow) sun.shadow.radius = 1.5 + 5 * (1 - sunny);
       sun.color.setRGB(1, 0.6 + 0.32 * (1 - dusk) * light, 0.36 + 0.52 * (1 - dusk) * light).lerp(cool, moon * 0.8);
       // A night that still reads on a phone: moonlit blue fill, not black.
       // Kept low: enough to separate the buildings from the sky, still night.
       // Overcast and rain: softer, a little dimmer light (still day), never night.
-      hemi.intensity = 0.3 + 0.35 * light * (1 - storm * 0.2) + (lookFlags.moon ? 0.08 * moon : 0);
-      moonFill.intensity = lookFlags.moon ? 0.32 * moon * (1 - storm * 0.35) : 0;
+      // At night (the reel): dark walls lit by the street below and the windows, a dim moon.
+      hemi.intensity = 0.1 + 0.2 * light + 0.35 * light * (1 - storm * 0.2) + (lookFlags.moon ? 0.04 * moon : 0);
+      moonFill.intensity = lookFlags.moon ? 0.14 * moon * (1 - storm * 0.35) : 0;
       moonFill.visible = moonFill.intensity > 0.001;
       gradU.uSunDir.value.copy(tmp);
       gradU.uTop.value.setRGB(0.04 + 0.16 * light * (1 - 0.5 * dusk), 0.07 + 0.3 * light * (1 - 0.5 * dusk), 0.17 + 0.55 * light * (1 - 0.5 * dusk)); greyed(gradU.uTop.value, storm, light);
@@ -1085,6 +1363,12 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       // Golden hour, not red: the horizon stays amber-peach (red is the enemy's colour).
       gradU.uHorizon.value.setRGB(0.95, 0.74 + 0.16 * (1 - dusk), 0.52 + 0.36 * (1 - dusk)).multiplyScalar(0.25 + 0.75 * light); greyed(gradU.uHorizon.value, storm, light);
       gradU.uGlow.value.setRGB(1, 0.84, 0.62).multiplyScalar(Math.max(0.08, dusk) * (1 - storm));
+      // Night (the reel's grade): a darker sky with real contrast, from the
+      // horizon (0.035, 0.045, 0.085) to the zenith (0.004, 0.01, 0.04).
+      if (moon > 0) {
+        nightC.setRGB(...NIGHT_SKY.zenith); gradU.uTop.value.lerp(nightC, moon);
+        nightC.setRGB(...NIGHT_SKY.horizon); gradU.uMid.value.lerp(nightC, moon); gradU.uHorizon.value.lerp(nightC, moon);
+      }
       if (riverMat.uniforms) {
         riverMat.uniforms.uTime.value = t;
         riverMat.uniforms.uSunDir.value.copy(tmp);
@@ -1106,12 +1390,18 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
         cu.uWarm.value.setRGB(1, 0.74 + 0.22 * (1 - dusk), 0.52 + 0.44 * (1 - dusk));
       }
       // Window glow: stronger at night with the look's glow (kingdom-look.js).
-      facade.userData.windows.uNight.value = (0.15 + 1.6 * lit) * (lookFlags.glow ? 1 + 0.5 * moon : 1);
+      // The reel's window emission (1.4 at its exposure 0.55): about 1.1 here.
+      facade.userData.windows.uNight.value = 0.04 + 1.1 * lit * (lookFlags.glow ? 1 + 0.15 * moon : 1);
+      facade.userData.windows.uDark.value = lit;
       facade.userData.windows.uSkyTop.value.copy(gradU.uTop.value).lerp(gradU.uMid.value, 0.5).multiplyScalar(1.15);
       facade.userData.windows.uSkyHor.value.copy(gradU.uMid.value).lerp(gradU.uHorizon.value, 0.45);
       facade.userData.windows.uGround.value.setRGB(0.1, 0.105, 0.115).multiplyScalar(0.4 + 0.6 * light);
       facade.userData.windows.uTime.value = t;
       lampMat.color.setHex(lit > 0.3 ? 0xffd9a0 : 0x6a6252);
+      // The paint catches the street light after dark (no real lights: a little emission).
+      mats.lanePaint.emissiveIntensity = 0.03 + 0.1 * lit;
+      groundU.uDark.value = lit;
+      if (farTraffic) { farTraffic.userData.uniforms.uTime.value = t; farTraffic.userData.uniforms.uGlow.value = 0.15 + 2.6 * lit; }
       poolMat.opacity = Math.max(0, lit * (1 - 0.6 * light) - 0.25) * 0.9; lampPools.visible = poolMat.opacity > 0.01;
       streakMat.opacity = 0.25 + 0.7 * lit;
       // Streaks shimmer with the ripples.
@@ -1135,7 +1425,8 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       const dark = lit;
       for (const e of emblems3d) { e.gold.emissiveIntensity = (0.12 + 0.35 * dark + 1.4 * emblemPulse) * emblemLit; e.edge.opacity = Math.min(1, 0.35 + 0.65 * dark + emblemPulse) * (0.5 + 0.5 * emblemLit); }
       if (hologram) { hologram.uniforms.uTime.value = t; hologram.uniforms.uAlpha.value = Math.max(0, moon - 0.35) * 1.4 + emblemPulse * 0.3; hologram.mesh.rotation.y = t * 0.15; hologram.mesh.visible = hologram.uniforms.uAlpha.value > 0.01; }
-      if (emblemGlow) emblemGlow.material.opacity = (0.12 + 0.3 * dark + 0.4 * emblemPulse) * emblemLit * emblemLit;
+      // A soft halo only (the reel has none: a wide one hazed the skyline behind the shield).
+      if (emblemGlow) emblemGlow.material.opacity = (0.04 + 0.06 * dark + 0.4 * emblemPulse) * emblemLit * emblemLit;
       if (inlay) inlay.material.opacity = 0.55 + 0.4 * dark;
     }
   };

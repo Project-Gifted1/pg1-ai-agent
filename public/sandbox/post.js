@@ -119,7 +119,7 @@ export async function createPost(THREE, renderer, scene, camera, settings) {
   let finish = null;
   if (settings.finish) {
     const [{ ShaderPass }, look] = await Promise.all([import(`${ADDONS}ShaderPass.js`), import('../kingdom/kingdom-look.js')]);
-    finish = new ShaderPass(look.finishShader());
+    finish = new ShaderPass(look.finishShader({ film: !!settings.finish.film }));
     finish.uniforms.uGrade.value = settings.finish.grade ? 1 : 0;
     finish.userData = { sharpen: !!settings.finish.sharpen, look };
     composer.addPass(finish);
@@ -140,6 +140,7 @@ export async function createPost(THREE, renderer, scene, camera, settings) {
     render(still) {
       if (taa && settings.settle) { taa.sampleLevel = skyView ? 0 : (settings.taaSamples || 4); taa.accumulate = false; }
       else if (taa) { taa.sampleLevel = skyView ? 0 : 2; taa.accumulate = !!still && !skyView; }
+      if (finish && finish.uniforms.uTime) finish.uniforms.uTime.value = (finish.uniforms.uTime.value + 0.0173) % 1;
       composer.render();
     },
     // The distance in metres to keep sharp (the followed thing), eased; with
@@ -174,7 +175,9 @@ export async function createPost(THREE, renderer, scene, camera, settings) {
     // tight, so nothing turns to a glowing blob and nothing washes out; a
     // still can lower it further (bloomScale).
     setBloomScale(k) { bloomScale = Math.max(0, Number(k) || 0); },
-    setNight(n) { if (bloom) { bloom.strength = (0.22 + n * 0.35) * (skyView ? 0.5 : 1); bloom.threshold = Math.max(STAR_BLOOM_FLOOR, 0.95 - n * 0.2); if (settings.grade) { bloom.strength = (0.12 + n * 0.16) * (skyView ? 0.5 : 1) * bloomScale; bloom.threshold = 1.0; bloom.radius = 0.32; } } },
+    setNight(n) { if (bloom) { bloom.strength = (0.22 + n * 0.35) * (skyView ? 0.5 : 1); bloom.threshold = Math.max(STAR_BLOOM_FLOOR, 0.95 - n * 0.2);
+      // The City (settings.finish.brightBloom, the reel's glare at threshold 1): bloom on bright lights only.
+      if (settings.finish && settings.finish.brightBloom) { bloom.threshold = 1.0; bloom.strength = 0.3 + n * 0.25; bloom.radius = 0.4; } if (settings.grade) { bloom.strength = (0.12 + n * 0.16) * (skyView ? 0.5 : 1) * bloomScale; bloom.threshold = 1.0; bloom.radius = 0.32; } } },
     dispose() { for (const p of composer.passes) if (p.dispose) p.dispose(); composer.dispose(); }
   };
 }

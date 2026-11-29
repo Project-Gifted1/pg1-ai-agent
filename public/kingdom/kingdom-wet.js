@@ -35,12 +35,38 @@ void main(){
   gl_FragColor = vec4(mix(cool, warm, vWarm) * a * 0.9, 1.0);
 }`;
 
-export function createWetStreets(THREE, scene, { lamps = [], heads = null, maxHeads = 160, banks = [], texture = null } = {}) {
+// Puddles (the reel's city_cycles.py puddles): wet ground in patches, the
+// rest damp and matt; a uniformly glossy ground reads as standing water, as
+// if the city were flooded. puddles 'full' (a computer): two octaves of
+// noise, mirror-smooth dark puddles that take the sky and the lights;
+// 'cheap' (a phone): one octave, a roughness variation only.
+export function puddleShader(mode = 'full') {
+  const full = mode === 'full';
+  return {
+    pars: `varying vec3 vPgW;
+float pgN(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453); float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+  float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453); float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }
+float pgPuddle(vec2 xz){ float n = pgN(xz / 9.0)${full ? ' * 0.65 + pgN(xz / 2.7 + 17.0) * 0.35' : ''}; return 1.0 - smoothstep(0.34, 0.4, n); }`,
+    full
+  };
+}
+
+export function createWetStreets(THREE, scene, { lamps = [], heads = null, maxHeads = 160, banks = [], texture = null, puddles = 'full' } = {}) {
   const group = new THREE.Group();
   group.name = 'wet-streets';
-  // The glossy layer.
+  // The glossy layer, in puddles.
   const mat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.18, metalness: 0.0, transparent: true, opacity: 0, depthWrite: false });
   if (texture) { mat.normalMap = texture.normalMap; mat.roughnessMap = texture.roughnessMap; mat.normalScale = new THREE.Vector2(0.6, 0.6); }
+  const pz = puddleShader(puddles);
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPgW;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPgW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + pz.pars)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nfloat pgP = pgPuddle(vPgW.xz);\nroughnessFactor = mix(roughnessFactor * 2.2, 0.03, pgP);')
+    if (pz.full) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, pgPuddle(vPgW.xz) * 0.85));');
+  };
+  mat.customProgramCacheKey = () => `pg1-puddles-${puddles}`;
   // Both banks in one geometry: one draw call.
   if (banks.length) {
     const pos = []; const uvs = []; const nor = [];

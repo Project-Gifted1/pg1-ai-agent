@@ -34,6 +34,7 @@ import { RIVER, PLAZA_R, inRiver } from './kingdom-world.js';
 import { walkerGeometry, walkerMaterial, walkerAttributes, walkerLook, WALKER_RANGE, WALKER_CAP } from './kingdom-people.js';
 import { createShops, plazaArcade, facadeUnits } from './kingdom-shops.js';
 import { createTraffic, GRID, ROAD_W, STOP_BACK, JUNCTION_HALF, ZEBRA_IN, ZEBRA_W, signalFor, LANE_OFFSET } from './kingdom-traffic.js';
+import { AIRLINER, airlinerLine, airlinerAt, airlinerStep, airlinerThrough } from './kingdom-flight.js';
 
 export const TRAM_Z = -200;
 export { GRID };
@@ -317,31 +318,34 @@ export function createLife(THREE, scene, world, settings) {
   const box = (w, h, d, x = 0, y = 0, z = 0) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; };
   const airlinerGeo = merged([box(4, 3.6, 38), box(36, 0.6, 6, 0, -0.6, 1), box(13, 0.4, 3.2, 0, 0.8, -16.5), box(0.5, 6, 4.5, 0, 3.6, -16.5), box(2.2, 2.2, 4, 7, -1.8, 2), box(2.2, 2.2, 4, -7, -1.8, 2)]);
   // Straight flight lines across the view of the city (x east, z south,
-  // metres), looping: [from, to, speed m/s]. Altitudes descend on approach
-  // and climb on departure.
+  // metres): [from, to, speed m/s] give each airliner its heading, height
+  // and speed (kingdom-flight.js airlinerLine): one straight, level line at
+  // a steady speed, at least 60 m from the PG1 Tower, starting and ending
+  // deep in the haze (the reel's airliners: no loop, stutter, drop or pause).
   const ROUTES = [
     { from: [3200, 700, -1500], to: [-3200, 260, 700], v: 72 },
     { from: [-3000, 230, 500], to: [3000, 950, -1700], v: 80 },
     { from: [-3400, 1150, -2600], to: [3400, 1050, -900], v: 110 }
   ];
-  const planes = ROUTES.slice(0, phone ? 2 : 3).map((rt, i) => {
-    const d = [rt.to[0] - rt.from[0], rt.to[2] - rt.from[2]]; const len = Math.hypot(d[0], d[1]);
-    return { o: [rt.from[0], rt.from[2]], dir: [d[0] / len, d[1] / len], len, alt0: rt.from[1], alt1: rt.to[1], v: rt.v, s: (0.2 + i * 0.33) * len, gap: 0 };
-  });
   // Lift a flight line until it clears every roof under it (PG1's tower included) by 80 m.
   const TOWER_CLEAR = (world.tip && world.tip.y ? world.tip.y : 320) + 80;
-  const clearRoute = (p) => {
-    let lift = 0;
-    for (let s2 = 0; s2 <= p.len; s2 += 40) {
-      const x = p.o[0] + p.dir[0] * s2; const z = p.o[1] + p.dir[1] * s2; const y = p.alt0 + (p.alt1 - p.alt0) * (s2 / p.len);
-      const top = Math.max(world.obstacles && world.obstacles.topAt ? world.obstacles.topAt(x, z, 40) : 0, Math.hypot(x, z) < 120 ? TOWER_CLEAR - 80 : 0);
-      if (top > 0) lift = Math.max(lift, top + 80 - y);
+  const clearHeight = (p) => {
+    let need = 0;
+    for (let s2 = AIRLINER.reach - 3000; s2 <= AIRLINER.reach + 3000; s2 += 40) {
+      const q = airlinerAt(p, s2);
+      const top = Math.max(world.obstacles && world.obstacles.topAt ? world.obstacles.topAt(q.x, q.z, 40) : 0, Math.hypot(q.x, q.z) < 120 ? TOWER_CLEAR - 80 : 0);
+      if (top > 0) need = Math.max(need, top + 80);
     }
-    if (lift > 0) { p.alt0 += lift; p.alt1 += lift; }
-    return p;
+    return need;
   };
-  planes.forEach(clearRoute);
-  const planeAt = (p) => { const k2 = p.s / p.len; return { x: p.o[0] + p.dir[0] * p.s, y: p.alt0 + (p.alt1 - p.alt0) * k2, z: p.o[1] + p.dir[1] * p.s, heading: Math.atan2(p.dir[0], p.dir[1]), pitch: -Math.atan2(p.alt1 - p.alt0, p.len) }; };
+  const planes = ROUTES.slice(0, phone ? 2 : 3).map((rt, i) => {
+    const p = airlinerLine(rt);
+    p.y = Math.max(p.y, clearHeight(p));
+    p.s = AIRLINER.reach - 2400 + i * 1600;
+    p.descending = rt.to[1] < rt.from[1];
+    return p;
+  });
+  const planeAt = (p) => airlinerAt(p);
   const planeBody = named(new THREE.InstancedMesh(airlinerGeo, std(0xe4e8ec, { roughness: 0.35, emissive: 0x9aa3ad, emissiveIntensity: 0.3 }), planes.length), 'aircraft');
   // The helicopter's loop along the river, at least 30 m over the tallest roof under it.
   const heliPath = (a) => [Math.cos(a) * 468, 120 + Math.sin(a) * 80];
@@ -481,7 +485,8 @@ export function createLife(THREE, scene, world, settings) {
     const mast = named(new THREE.Mesh(new THREE.BoxGeometry(1.4, 46, 1.4), cm), 'construction-crane-mast'); mast.position.y = 23; crane.add(mast);
     const jib = named(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 48), cm), 'construction-crane-jib'); jib.position.set(0, 46, 12); crane.add(jib);
     const cw = named(new THREE.Mesh(new THREE.BoxGeometry(2.5, 2, 3), std(0x2b2f36)), 'construction-crane-weight'); cw.position.set(0, 45, -10); crane.add(cw);
-    craneLight = named(new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), basic(LIFE_COLOURS.strobe)), 'construction-crane-light'); craneLight.position.y = 47.5; crane.add(craneLight);
+    // A small aviation light on the crane top (the reel's: not a 1.8 m white ball).
+    craneLight = named(new THREE.Mesh(new THREE.SphereGeometry(0.27, 8, 6), basic(0xff6a1a)), 'construction-crane-light'); craneLight.position.y = 47.5; crane.add(craneLight);
     crane.position.set(cs.x + cs.w * 0.25, cs.y, cs.z); crane.rotation.y = 0.6; root.add(crane);
   }
 
@@ -558,12 +563,11 @@ export function createLife(THREE, scene, world, settings) {
     colours: colourOf,
     // Showcase (ambient only): put airliner `i` on a line through `point` that
     // reaches it in `inSeconds`; move boats to sail past `x` on both lanes.
+    // Set once before a shot starts (never during it): its line, level, clear of the tower.
     aircraftThrough(point, inSeconds = 2, i = 0) {
       const p = planes[i % planes.length]; if (!p) return null;
-      const mid = p.len / 2; p.o = [point[0] - p.dir[0] * mid, point[2] - p.dir[1] * mid];
-      const yMid = (p.alt0 + p.alt1) / 2; const dy = point[1] - yMid; p.alt0 += dy; p.alt1 += dy;
-      clearRoute(p);
-      p.s = Math.max(0, mid - p.v * inSeconds); return planeAt(p);
+      const q = airlinerThrough(p, point, inSeconds); q.y = Math.max(q.y, clearHeight(q));
+      Object.assign(p, q); return planeAt(p);
     },
     aircraft: () => planes.map(planeAt),
     // Showcase: where the trams are (the carriages run at 17.4 m on the elevated line).
@@ -644,14 +648,14 @@ export function createLife(THREE, scene, world, settings) {
       // Airliners along their flight lines (looping), and the helicopter along the river.
       const nightLights = dark > 0.35;
       planes.forEach((p, i) => {
-        p.s += p.v * dt; if (p.s > p.len) p.s -= p.len;
+        airlinerStep(p, dt);
         const q = planeAt(p); const s = Math.sin(q.heading); const c = Math.cos(q.heading);
         set(planeBody, i, q.x, q.y, q.z, q.heading, 1, 1, 1, q.pitch);
         const L = i * LIGHTS_PER_PLANE; const wing = 18; const blink = (t * 1.1 + i * 0.37) % 1 < 0.08;
         set(strobes, L, q.x + c * wing, q.y - 0.6, q.z - s * wing, 0, 0.45, 0.45, 0.45); set(strobes, L + 1, q.x - c * wing, q.y - 0.6, q.z + s * wing, 0, 0.45, 0.45, 0.45);
         set(strobes, L + 2, q.x - s * 19, q.y + 5, q.z - c * 19, 0, blink ? 0.7 : 0.0001, blink ? 0.7 : 0.0001, blink ? 0.7 : 0.0001);
         // Landing lights on approach (descending) after dark: bright, ahead of the wings.
-        const land = nightLights && p.alt1 < p.alt0 ? 0.75 : 0.0001;
+        const land = nightLights && p.descending ? 0.75 : 0.0001;
         set(strobes, L + 3, q.x + s * 19 + c * 4, q.y - 1.5, q.z + c * 19 - s * 4, 0, land, land, land); set(strobes, L + 4, q.x + s * 19 - c * 4, q.y - 1.5, q.z + c * 19 + s * 4, 0, land, land, land);
       });
       if (heli) {
@@ -745,7 +749,7 @@ export function createLife(THREE, scene, world, settings) {
       // Rooftops.
       for (const s of steam) { const kk = (t * 0.12 + s.ph) % 1; s.sp.position.set(s.base.x + kk * (4 + wind * 14), s.base.y + 2 + kk * 14, s.base.z); s.sp.scale.setScalar(3 + kk * 9); s.sp.material.opacity = 0.28 * (1 - kk) * (0.4 + 0.6 * dark); }
       if (radar) radar.rotation.y = t * 0.8;
-      if (craneLight) craneLight.material.color.setHex((t % 2) < 0.25 ? LIFE_COLOURS.strobe : 0x4a4a4a);
+      if (craneLight) craneLight.material.color.setHex((t % 2) < 0.25 ? 0xff6a1a : 0x4a2410);
       // Street lights come on at sunset; their pools on the (wet) road.
       lampHeadMat.color.setHex(dark > 0.35 ? LIFE_COLOURS.lamp : 0x6a6252);
       // Wet roads mirror the lamps: the pools brighten (the merged mesh shares this material).

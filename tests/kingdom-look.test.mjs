@@ -159,7 +159,10 @@ test('the final pass: the Showcase grade (no grain) and contrast-adaptive sharpe
   const sh = finishShader();
   for (const u of ['tDiffuse', 'uTexel', 'uSharp', 'uGrade', 'uLift', 'uGain', 'uContrast', 'uSaturation', 'uVignette']) assert.ok(u in sh.uniforms, u);
   assert.match(sh.fragmentShader, /min\(mn, 1\.0 - mx\) \/ max\(mx/, 'sharpening scaled by local contrast');
-  assert.doesNotMatch(sh.fragmentShader, /fract\(sin/, 'no grain on a phone');
+  // Grain and colour fringing only on a computer (compiled out on a phone).
+  assert.deepEqual(sh.defines, {}, 'no grain or fringing on a phone');
+  assert.match(sh.fragmentShader, /#ifdef PG1_FILM[\s\S]*fract\(sin[\s\S]*#endif/, 'the grain sits behind PG1_FILM');
+  assert.deepEqual(finishShader({ film: true }).defines, { PG1_FILM: 1 });
   assert.deepEqual(Object.keys(LIVE_GRADES), ['night', 'rain', 'dusk', 'day']);
   assert.equal(liveMood({ light: 0.05, rain: 0 }), 'night');
   assert.equal(liveMood({ light: 0.05, rain: 0.6 }), 'rain');
