@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { shot: crown-tower, frame: 100 }
-          - { shot: city-wide, frame: 40 }
-          - { shot: probe-arrives, frame: 60 }
-          - { shot: river-bridge, frame: 70 }
+          - { shot: crown-tower, frame: 0 }
+          - { shot: crown-tower, frame: 30 }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -27,7 +25,7 @@ jobs:
         with: { python-version: '3.13' }
       - run: pip install bpy==5.3.0
       - run: |
-          python scripts/blender/city_cycles.py -- --in cycles-in --out look --samples 40 --res 1080x1920 --scale 60 --frames "${{ matrix.frame }}:$(( ${{ matrix.frame }} + 1 ))" 2>&1 | grep -E "cycles\]|moving-crowd.068|rror" | head -60
+          python scripts/blender/city_cycles.py -- --in cycles-in --out look --samples 1 --res 1080x1920 --scale 20 --frames "${{ matrix.frame }}:$(( ${{ matrix.frame }} + 1 ))" --pick "0.537,0.089;0.563,0.114;0.55,0.10;0.52,0.09;0.58,0.11" 2>&1 | grep -E "pick\]|rror" | head -30
           ls look
       - env:
           TOKEN: ${{ github.token }}
