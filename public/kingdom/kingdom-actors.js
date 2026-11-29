@@ -316,7 +316,7 @@ export function createActors(THREE, scene, world, settings) {
   // Allies: lit boats and cargo ships (green), partner drones (green light).
   const allyBoats = new Crowd(THREE, root, boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.green), 10);
   const cargoShips = new Crowd(THREE, root, boatParts(0xe9edf1, 0x2a4a68, PG1_COLORS.green).map((p, i) => (i === 0 ? { ...p, geo: new THREE.BoxGeometry(7, 2.6, 30) } : p)), 4);
-  const partners = new Crowd(THREE, root, quadParts(THREE, M, PG1_COLORS.green, 0xdff7e8), 12, { fly: 1 });
+  const partners = new Crowd(THREE, root, quadParts(THREE, M, PG1_COLORS.green, GRAPHITE), 12, { fly: 1 });
   const crowds = [scanners, swarm, darkBoats, signals, workspaces, sentinels, commander, repair, pilots, rovers, allyBoats, cargoShips, partners];
   const PG1_UNITS = [sentinels, commander, repair, pilots, rovers];
   const ENEMIES = [scanners, swarm, darkBoats, signals, workspaces];
