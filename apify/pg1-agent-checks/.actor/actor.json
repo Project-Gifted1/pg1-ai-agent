@@ -13,20 +13,43 @@
       "views": {
         "overview": {
           "title": "Results",
-          "transformation": { "fields": ["check", "target", "ok", "verdict", "summary", "error"] },
+          "transformation": {
+            "fields": [
+              "check",
+              "target",
+              "ok",
+              "verdict",
+              "summary",
+              "error"
+            ]
+          },
           "display": {
             "component": "table",
             "properties": {
-              "check": { "label": "Check" },
-              "target": { "label": "Checked" },
-              "ok": { "label": "Ran", "format": "boolean" },
-              "verdict": { "label": "Verdict" },
-              "summary": { "label": "Summary" },
-              "error": { "label": "Error" }
+              "check": {
+                "label": "Check"
+              },
+              "target": {
+                "label": "Checked"
+              },
+              "ok": {
+                "label": "Ran",
+                "format": "boolean"
+              },
+              "verdict": {
+                "label": "Verdict"
+              },
+              "summary": {
+                "label": "Summary"
+              },
+              "error": {
+                "label": "Error"
+              }
             }
           }
         }
       }
     }
-  }
+  },
+  "outputSchema": "./output_schema.json"
 }
