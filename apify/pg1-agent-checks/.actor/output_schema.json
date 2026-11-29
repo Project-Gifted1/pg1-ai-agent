@@ -1,0 +1,12 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "PG1 Agent Checks results",
+  "properties": {
+    "results": {
+      "type": "string",
+      "title": "Results",
+      "description": "One row per check: what was checked, whether it ran, the verdict and a short summary.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    }
+  }
+}

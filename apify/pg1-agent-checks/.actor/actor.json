@@ -1,0 +1,55 @@
+{
+  "actorSpecification": 1,
+  "name": "pg1-agent-checks",
+  "title": "PG1 Agent Checks — screen what your AI agent is about to trust",
+  "description": "Before your AI agent acts, check what it is about to trust: agent messages and skill files, npm/PyPI packages, wallet addresses, hostnames and CVEs. One result per check.",
+  "version": "1.0",
+  "buildTag": "latest",
+  "input": "./input_schema.json",
+  "dockerfile": "../Dockerfile",
+  "storages": {
+    "dataset": {
+      "actorSpecification": 1,
+      "views": {
+        "overview": {
+          "title": "Results",
+          "transformation": {
+            "fields": [
+              "check",
+              "target",
+              "ok",
+              "verdict",
+              "summary",
+              "error"
+            ]
+          },
+          "display": {
+            "component": "table",
+            "properties": {
+              "check": {
+                "label": "Check"
+              },
+              "target": {
+                "label": "Checked"
+              },
+              "ok": {
+                "label": "Ran",
+                "format": "boolean"
+              },
+              "verdict": {
+                "label": "Verdict"
+              },
+              "summary": {
+                "label": "Summary"
+              },
+              "error": {
+                "label": "Error"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "outputSchema": "./output_schema.json"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "pg1-agent-checks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PG1 Agent Checks on Apify: screens what an AI agent is about to trust.",
+  "main": "src/main.js",
+  "scripts": { "start": "node src/main.js" },
+  "dependencies": { "apify": "^3.2.0" },
+  "license": "UNLICENSED"
+}
