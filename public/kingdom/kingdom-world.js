@@ -1406,7 +1406,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       // The fog bank at night: the night haze's own blue, faint (pale grey puffs read as ghost towers).
       for (const f of fog.children) { f.material.color.setRGB(0.27, 0.29, 0.34).lerp(fogPuffNight, lit); f.material.opacity = 0.3 * (1 - 0.45 * lit); }
       // The plain river (no water shader, the phone tiers) goes near black at night, as the reel's.
-      if (!riverMat.uniforms && riverMat.isMeshStandardMaterial) { riverMat.emissiveIntensity = 0.6 * (1 - 0.85 * lit); riverMat.envMapIntensity = 1 - 0.8 * lit; riverMat.color.setRGB(0.024 + 0.0 * lit, 0.07, 0.14).lerp(riverNight, lit); }
+      if (!riverMat.uniforms && riverMat.isMeshStandardMaterial) { riverMat.emissiveIntensity = 0.6 * (1 - 0.85 * lit); riverMat.envMapIntensity = 1 - 0.96 * lit; riverMat.roughness = 0.25 + 0.7 * lit; riverMat.metalness = 0.1 * (1 - lit); riverMat.color.setRGB(0.024 + 0.0 * lit, 0.07, 0.14).lerp(riverNight, lit); }
       if (farTraffic) { farTraffic.userData.uniforms.uTime.value = t; farTraffic.userData.uniforms.uGlow.value = 0.15 + 2.6 * lit; }
       poolMat.opacity = Math.max(0, lit * (1 - 0.6 * light) - 0.25) * 0.9; lampPools.visible = poolMat.opacity > 0.01;
       streakMat.opacity = 0.25 + 0.7 * lit;

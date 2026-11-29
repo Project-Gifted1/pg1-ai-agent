@@ -1,0 +1,254 @@
+[
+  {
+    "shot": "crown-tower",
+    "device": "desktop",
+    "tier": "Cinematic",
+    "calls": 298,
+    "triangles": 1374622,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        178.9220880384,
+        0
+      ],
+      "dist": 161.51677428313494,
+      "theta": 0.29297762815999995,
+      "phi": 1.390779119616,
+      "fov": 34.8794034176,
+      "focus": 161.51677428313494
+    },
+    "pair": "crown-tower-desktop.jpg"
+  },
+  {
+    "shot": "probe-arrives",
+    "device": "desktop",
+    "tier": "Cinematic",
+    "calls": 174,
+    "triangles": 1253843,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        30,
+        -150
+      ],
+      "dist": 121.9178181913964,
+      "theta": 0.9550372864000001,
+      "phi": 1.23900745728,
+      "fov": 40.4397017088,
+      "focus": 121.9178181913964
+    },
+    "pair": "probe-arrives-desktop.jpg"
+  },
+  {
+    "shot": "river-bridge",
+    "device": "desktop",
+    "tier": "Cinematic",
+    "calls": 209,
+    "triangles": 953675,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        23.5602982912,
+        120
+      ],
+      "dist": 273.9913394983518,
+      "theta": 3.052585196309793,
+      "phi": 1.492198508544,
+      "fov": 36.4397017088,
+      "focus": 273.9913394983518
+    },
+    "pair": "river-bridge-desktop.jpg"
+  },
+  {
+    "shot": "drone-patrol",
+    "device": "desktop",
+    "tier": "Cinematic",
+    "calls": 238,
+    "triangles": 900750,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        123.900745728,
+        -32.198508544
+      ],
+      "dist": 480.5632062267099,
+      "theta": 0.6440447436800001,
+      "phi": 1.276595525632,
+      "fov": 42.4397017088,
+      "focus": 480.5632062267099
+    },
+    "pair": "drone-patrol-desktop.jpg"
+  },
+  {
+    "shot": "dublin-weather",
+    "device": "desktop",
+    "tier": "Cinematic",
+    "calls": 201,
+    "triangles": 895021,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        -238.297762816,
+        12,
+        66
+      ],
+      "dist": 214.2423292169633,
+      "theta": 3.051205965824,
+      "phi": 1.46,
+      "fov": 35.2198508544,
+      "focus": 214.2423292169633
+    },
+    "pair": "dublin-weather-desktop.jpg"
+  },
+  {
+    "shot": "city-wide",
+    "device": "desktop",
+    "tier": "Cinematic",
+    "calls": 291,
+    "triangles": 903680,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        155.60298291200002,
+        32.198508544
+      ],
+      "dist": 1199.0381064172186,
+      "theta": 0.14297762815999995,
+      "phi": 1.317588068352,
+      "fov": 41.5602982912,
+      "focus": 1199.0381064172186
+    },
+    "pair": "city-wide-desktop.jpg"
+  },
+  {
+    "shot": "crown-tower",
+    "device": "phone",
+    "tier": "Medium",
+    "calls": 103,
+    "triangles": 246990,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        178.9220880384,
+        0
+      ],
+      "dist": 161.51677428313494,
+      "theta": 0.29297762815999995,
+      "phi": 1.390779119616,
+      "fov": 34.8794034176,
+      "focus": 161.51677428313494
+    },
+    "pair": "crown-tower-phone.jpg"
+  },
+  {
+    "shot": "probe-arrives",
+    "device": "phone",
+    "tier": "Medium",
+    "calls": 86,
+    "triangles": 210046,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        30,
+        -150
+      ],
+      "dist": 121.9178181913964,
+      "theta": 0.9550372864000001,
+      "phi": 1.23900745728,
+      "fov": 40.4397017088,
+      "focus": 121.9178181913964
+    },
+    "pair": "probe-arrives-phone.jpg"
+  },
+  {
+    "shot": "river-bridge",
+    "device": "phone",
+    "tier": "Medium",
+    "calls": 101,
+    "triangles": 210990,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        23.5602982912,
+        120
+      ],
+      "dist": 273.9913394983518,
+      "theta": 3.052585196309793,
+      "phi": 1.492198508544,
+      "fov": 36.4397017088,
+      "focus": 273.9913394983518
+    },
+    "pair": "river-bridge-phone.jpg"
+  },
+  {
+    "shot": "drone-patrol",
+    "device": "phone",
+    "tier": "Medium",
+    "calls": 134,
+    "triangles": 219609,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        123.900745728,
+        -32.198508544
+      ],
+      "dist": 480.5632062267099,
+      "theta": 0.6440447436800001,
+      "phi": 1.276595525632,
+      "fov": 42.4397017088,
+      "focus": 480.5632062267099
+    },
+    "pair": "drone-patrol-phone.jpg"
+  },
+  {
+    "shot": "dublin-weather",
+    "device": "phone",
+    "tier": "Medium",
+    "calls": 121,
+    "triangles": 214436,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        -238.297762816,
+        12,
+        66
+      ],
+      "dist": 214.2423292169633,
+      "theta": 3.051205965824,
+      "phi": 1.46,
+      "fov": 35.2198508544,
+      "focus": 214.2423292169633
+    },
+    "pair": "dublin-weather-phone.jpg"
+  },
+  {
+    "shot": "city-wide",
+    "device": "phone",
+    "tier": "Medium",
+    "calls": 144,
+    "triangles": 219885,
+    "renderScale": 1,
+    "pose": {
+      "target": [
+        0,
+        155.60298291200002,
+        32.198508544
+      ],
+      "dist": 1199.0381064172186,
+      "theta": 0.14297762815999995,
+      "phi": 1.317588068352,
+      "fov": 41.5602982912,
+      "focus": 1199.0381064172186
+    },
+    "pair": "city-wide-phone.jpg"
+  }
+]

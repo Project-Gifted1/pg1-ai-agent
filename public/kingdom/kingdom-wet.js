@@ -104,6 +104,8 @@ export function createWetStreets(THREE, scene, { lamps = [], heads = null, maxHe
       group.visible = w > 0.05;
       if (!group.visible) return;
       mat.opacity = 0.55 * w;
+      // At night the puddles mirror the lamps (the streaks), not a bright environment.
+      mat.envMapIntensity = 1 - 0.6 * Math.max(0, Math.min(1, night || 0));
       streakMat.uniforms.uWet.value = w;
       streakMat.uniforms.uNight.value = 0.25 + 0.75 * Math.max(0, Math.min(1, night || 0));
       let n = lamps.length;
