@@ -747,7 +747,7 @@ export function createLife(THREE, scene, world, settings) {
       // Flags in the wind.
       flagWind.uTime.value = t; flagWind.uWind.value += (wind - flagWind.uWind.value) * Math.min(1, dt);
       // Rooftops.
-      for (const s of steam) { const kk = (t * 0.12 + s.ph) % 1; s.sp.position.set(s.base.x + kk * (4 + wind * 14), s.base.y + 2 + kk * 14, s.base.z); s.sp.scale.setScalar(3 + kk * 9); s.sp.material.opacity = 0.28 * (1 - kk) * (0.4 + 0.6 * dark); }
+      for (const s of steam) { const kk = (t * 0.12 + s.ph) % 1; s.sp.position.set(s.base.x + kk * (4 + wind * 14), s.base.y + 2 + kk * 14, s.base.z); s.sp.scale.setScalar(3 + kk * 9); s.sp.material.opacity = 0.28 * (1 - kk) * (1 - 0.6 * dark); }
       if (radar) radar.rotation.y = t * 0.8;
       if (craneLight) craneLight.material.color.setHex((t % 2) < 0.25 ? 0xff6a1a : 0x4a2410);
       // Street lights come on at sunset; their pools on the (wet) road.

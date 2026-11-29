@@ -154,6 +154,7 @@ test('the reel look: no stacked tiers, crown bands on few towers, one lane-paint
   let setbacks = 0; let tallGlass = 0;
   for (const parts of towers.values()) {
     const stack = parts.filter((p) => p.style !== 5).sort((a, b) => a.y - b.y);
+    if (!stack.length) continue;
     assert.ok(stack.length <= 2, `a tower of ${stack.length} tiers at ${stack[0].x.toFixed(0)}, ${stack[0].z.toFixed(0)}`);
     const total = stack.reduce((s, p) => s + p.h, 0);
     if ((stack[0].style === 0 || stack[0].style === 3) && total > 80) tallGlass++;

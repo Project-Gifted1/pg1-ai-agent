@@ -139,19 +139,31 @@ function droneLights(THREE) {
 // A lit drone material: light colour, little metal, a little light of its own.
 const droneMat = (M, color) => M(color, { metalness: DRONE_LOOK.metalness, roughness: DRONE_LOOK.roughness, emissive: color, emissiveIntensity: DRONE_LOOK.selfLight });
 const glowGeo = null; const trailGeoQ = null; let LEAN = false; let LEAN_DRONES = false;
-// Both arms of a quad drone as one geometry (an X), with a rotor hub at each tip.
+// Both arms of a quad drone as one geometry (an X); the rotor discs are drawn dark on their own (hubsX).
 let armsGeoQ = null;
 function armsX(THREE) {
   if (armsGeoQ) return armsGeoQ;
   const parts = [];
   for (const a of [Math.PI / 4, -Math.PI / 4]) { const b = new THREE.BoxGeometry(2.2, 0.08, 0.12); b.rotateY(a); parts.push(b.toNonIndexed()); }
-  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.42, 0.42, 0.04, 10); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
   const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
   const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
   for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
   armsGeoQ = new THREE.BufferGeometry();
   armsGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); armsGeoQ.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return armsGeoQ;
+}
+// The four spinning props of a lean drone, as faint dark discs (never a pale or gold one from above).
+let hubsGeoQ = null;
+function hubsX(THREE) {
+  if (hubsGeoQ) return hubsGeoQ;
+  const parts = [];
+  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.42, 0.42, 0.02, 10); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
+  const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
+  const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
+  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
+  hubsGeoQ = new THREE.BufferGeometry();
+  hubsGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); hubsGeoQ.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return hubsGeoQ;
 }
 // One geometry from several, each with its own colour and glow (per-vertex
 // "color" and "aGlow"), for the lean drone's single mesh.
@@ -199,6 +211,7 @@ function quadParts(THREE, M, light, body = ENEMY_BODY, lean = LEAN || LEAN_DRONE
     const one = mergeColoured(THREE, [
       { geo: parts[0].geo, color: body, glow: DRONE_LOOK.selfLight },
       { geo: armsX(THREE), at: [0, 0.05, 0], color: arms, glow: DRONE_LOOK.selfLight },
+      { geo: hubsX(THREE), at: [0, 0.05, 0], color: 0x141518, glow: 0 },
       { geo: LEAN ? sph(0.1) : parts[2].geo, at: [0, -0.1, 0.5], color: light, glow: 1.6 * DRONE_LOOK.lampBoost },
       { geo: sph(0.12), at: [0.78, 0.1, 0.78], color: DRONE_LOOK.navRed, glow: 1.6 * DRONE_LOOK.lampBoost },
       { geo: sph(0.12), at: [-0.78, 0.1, 0.78], color: DRONE_LOOK.navWhite, glow: 1.6 * DRONE_LOOK.lampBoost }

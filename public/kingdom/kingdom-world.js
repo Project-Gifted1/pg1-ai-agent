@@ -1268,7 +1268,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
 
   const tmp = new THREE.Vector3();
   const cool = new THREE.Color(0x9fb8ff);
-  const nightC = new THREE.Color();
+  const nightC = new THREE.Color(); const fogPuffNight = new THREE.Color().setRGB(0.045, 0.058, 0.1); const riverNight = new THREE.Color().setRGB(0.006, 0.012, 0.022);
   const env = { night: 0 };
   let emblemPulse = 0; let emblemLit = 1;
   let cloudLag = 0;
@@ -1393,6 +1393,8 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       // The reel's window emission (1.4 at its exposure 0.55): about 1.1 here.
       facade.userData.windows.uNight.value = 0.04 + 1.1 * lit * (lookFlags.glow ? 1 + 0.15 * moon : 1);
       facade.userData.windows.uDark.value = lit;
+      // At night glass mirrors a dark sky (the reel's), never a bright environment: grazing walls read pale otherwise.
+      facade.envMapIntensity = (facade.envMap ? 0.9 : 1) * (1 - 0.85 * lit);
       facade.userData.windows.uSkyTop.value.copy(gradU.uTop.value).lerp(gradU.uMid.value, 0.5).multiplyScalar(1.15);
       facade.userData.windows.uSkyHor.value.copy(gradU.uMid.value).lerp(gradU.uHorizon.value, 0.45);
       facade.userData.windows.uGround.value.setRGB(0.1, 0.105, 0.115).multiplyScalar(0.4 + 0.6 * light);
@@ -1401,6 +1403,10 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       // The paint catches the street light after dark (no real lights: a little emission).
       mats.lanePaint.emissiveIntensity = 0.03 + 0.1 * lit;
       groundU.uDark.value = lit;
+      // The fog bank at night: the night haze's own blue, faint (pale grey puffs read as ghost towers).
+      for (const f of fog.children) { f.material.color.setRGB(0.27, 0.29, 0.34).lerp(fogPuffNight, lit); f.material.opacity = 0.3 * (1 - 0.45 * lit); }
+      // The plain river (no water shader, the phone tiers) goes near black at night, as the reel's.
+      if (!riverMat.uniforms && riverMat.isMeshStandardMaterial) { riverMat.emissiveIntensity = 0.6 * (1 - 0.85 * lit); riverMat.envMapIntensity = 1 - 0.8 * lit; riverMat.color.setRGB(0.024 + 0.0 * lit, 0.07, 0.14).lerp(riverNight, lit); }
       if (farTraffic) { farTraffic.userData.uniforms.uTime.value = t; farTraffic.userData.uniforms.uGlow.value = 0.15 + 2.6 * lit; }
       poolMat.opacity = Math.max(0, lit * (1 - 0.6 * light) - 0.25) * 0.9; lampPools.visible = poolMat.opacity > 0.01;
       streakMat.opacity = 0.25 + 0.7 * lit;

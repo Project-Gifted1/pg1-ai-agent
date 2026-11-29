@@ -177,7 +177,7 @@ export async function createPost(THREE, renderer, scene, camera, settings) {
     setBloomScale(k) { bloomScale = Math.max(0, Number(k) || 0); },
     setNight(n) { if (bloom) { bloom.strength = (0.22 + n * 0.35) * (skyView ? 0.5 : 1); bloom.threshold = Math.max(STAR_BLOOM_FLOOR, 0.95 - n * 0.2);
       // The City (settings.finish.brightBloom, the reel's glare at threshold 1): bloom on bright lights only.
-      if (settings.finish && settings.finish.brightBloom) { bloom.threshold = 1.0; bloom.strength = 0.3 + n * 0.25; bloom.radius = 0.4; } if (settings.grade) { bloom.strength = (0.12 + n * 0.16) * (skyView ? 0.5 : 1) * bloomScale; bloom.threshold = 1.0; bloom.radius = 0.32; } } },
+      if (settings.finish && settings.finish.brightBloom) { bloom.threshold = 1.0; bloom.strength = 0.22 + n * 0.18; bloom.radius = 0.18; } if (settings.grade) { bloom.strength = (0.12 + n * 0.16) * (skyView ? 0.5 : 1) * bloomScale; bloom.threshold = 1.0; bloom.radius = 0.32; } } },
     dispose() { for (const p of composer.passes) if (p.dispose) p.dispose(); composer.dispose(); }
   };
 }
