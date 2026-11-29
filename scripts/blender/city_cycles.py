@@ -101,6 +101,57 @@ if ANIM:
     # has no collision, so a drone's path can cut a corner of a tower; here it
     # rises over the roof instead, eased in and out over about two thirds of a
     # second so it reads as flying, not jumping.
+    # Airliners fly straight at a steady speed. The live view moves them on
+    # looping flight lines (and the showcase can re-aim one mid-shot), which
+    # recorded as a stutter, a drop and a pause. Each airliner instance (and
+    # its lights) is refitted to one straight, constant-speed line over its
+    # longest unbroken stretch, kept at least 60 m from the PG1 tower; frames
+    # outside that stretch hide it.
+    _AIR = re.compile(r'aircraft')
+    nf_ = dyn_data.shape[0]; _air = 0
+    for d in meta['dynamic']:
+        if not _AIR.search(d['name']):
+            continue
+        for k in range(d['slots']):
+            o0 = d['offset'] + k * 16
+            Mk = dyn_data[:, o0:o0 + 16]
+            alive = np.abs(Mk).sum(axis=1) > 0
+            if alive.sum() < 4:
+                continue
+            T = Mk[:, 12:15].astype(np.float64)
+            st = np.r_[0.0, np.linalg.norm(np.diff(T, axis=0), axis=1)]
+            med = np.median(st[1:][alive[1:] & alive[:-1]]) if alive.sum() > 2 else 0.0
+            brk = (~alive) | (st > 4 * med + 2.0)
+            # Longest run of live frames with no jump between neighbours.
+            best, bs, start = 0, 0, None
+            for f in range(nf_ + 1):
+                ok = f < nf_ and alive[f] and (start is None or not brk[f])
+                if ok:
+                    if start is None:
+                        start = f
+                    continue
+                if start is not None and f - start > best:
+                    best, bs = f - start, start
+                start = f if (f < nf_ and alive[f]) else None
+            seg = np.arange(bs, bs + best)
+            if best < 4:
+                continue
+            A = np.vstack([seg, np.ones_like(seg)]).T.astype(np.float64)
+            coef, *_ = np.linalg.lstsq(A, T[seg], rcond=None)
+            fit = np.outer(np.arange(nf_), coef[0]) + coef[1]
+            # Keep the line clear of the tower (three-space: x, z horizontal).
+            hz = np.hypot(fit[seg, 0], fit[seg, 2]); i0 = int(np.argmin(hz))
+            if hz[i0] < 60.0:
+                v = np.array([fit[seg[i0], 0], fit[seg[i0], 2]]); n = np.linalg.norm(v)
+                v = v / n if n > 1e-3 else np.array([1.0, 0.0])
+                fit[:, 0] += v[0] * (60.0 - hz[i0]); fit[:, 2] += v[1] * (60.0 - hz[i0])
+            Rm = Mk[seg[len(seg) // 2]].copy()
+            out = np.zeros_like(Mk)
+            out[seg] = Rm
+            out[seg, 12:15] = fit[seg].astype(np.float32)
+            dyn_data[:, o0:o0 + 16] = out
+            _air += 1
+    print(f'[cycles] airliners: {_air} instances on straight, steady lines', flush=True)
     FLIERS = re.compile(r'crowd|drone|patrol|probe|courier|helicopter|seagull|warden|scanner')
     bl = meta.get('buildings') or []
     if bl and fpf:
