@@ -137,3 +137,24 @@ test('MCP, A2A and REST: listed, always free, its own 60/hour limit', async () =
   assert.equal((await call('GET')).status, 405);
   assert.equal((await call('POST', { files: [] })).status, 400);
 });
+
+test('a valid licence lifts the 60/hour cap on check_crypto_usage and check_swap_intent; no licence, a bad one or a pg1_ key does not', async () => {
+  const mcp = await import('../api/mcp.mjs');
+  const calls = [];
+  const verifyLicence = async (k) => { calls.push(k); return { valid: k === 'GOOD-LICENCE' }; };
+  const files = { files: [{ path: 'a.js', text: "crypto.createHash('md5')" }] };
+  for (const [handler, reset, args] of [
+    [mcp.handleCheckCryptoUsage, mcp.resetCryptoUsageRateLimit, files],
+    [mcp.handleCheckSwapIntent, mcp.resetSwapIntentRateLimit, { transaction: '0x00', intent: { chain_id: 8453, recipient: '0x' + 'a1'.repeat(20), min_amount_out: '1' } }],
+  ]) {
+    reset(); calls.length = 0;
+    const run = (licenseKey) => handler(args, { identifier: 'cap-test', licenseKey }, { verifyLicence }).catch((e) => e);
+    for (let k = 0; k < 60; k++) await run('GOOD-LICENCE');
+    assert.equal(calls.length, 0, 'the licence is only checked once the caller is over the cap');
+    assert.notEqual((await run('GOOD-LICENCE')).code, 'rate_limited');
+    assert.equal((await run(undefined)).code, 'rate_limited');
+    assert.equal((await run('BAD-LICENCE')).code, 'rate_limited');
+    assert.equal((await run('pg1_free_key')).code, 'rate_limited');
+    reset();
+  }
+});
