@@ -4113,6 +4113,17 @@ function swapIntentRateLimited(identifier, licensed) {
 // caller. Pure (no network); never cached (the files may hold secrets).
 const cryptoUsageLimits = new Map();
 export function resetCryptoUsageRateLimit() { cryptoUsageLimits.clear(); }
+// The free tools' hourly cap (60 calls per caller) does not apply to a valid
+// licence (partner, builder or team), the same as check_domain_age. The
+// licence is only verified once a caller is over the cap, so ordinary calls
+// never wait on the licence service. A pg1_ key is not a licence.
+async function freeCapLiftedByLicence(ctx = {}, deps = {}) {
+  const key = ctx.licenseKey;
+  if (!key || isPg1Key(key)) return false;
+  const verify = deps.verifyLicence || verifyGumroadLicense;
+  const check = await verify(key).catch(() => ({ valid: false }));
+  return !!(check && check.valid);
+}
 export async function handleCheckCryptoUsage(args, ctx = {}, deps = {}) {
   if (!ctx.licensed && ctx.identifier && ctx.identifier !== 'unknown') {
     const now = Date.now();
@@ -4120,14 +4131,14 @@ export async function handleCheckCryptoUsage(args, ctx = {}, deps = {}) {
     if (!e || e.start + RATE_LIMIT_WINDOW_MS < now) {
       if (cryptoUsageLimits.size > 20000) cryptoUsageLimits.clear(); // bounded memory per instance
       cryptoUsageLimits.set(ctx.identifier, { start: now, n: 1 });
-    } else if (++e.n > 60) {
-      throw Object.assign(new Error(`${CRYPTO_USAGE_TOOL} is limited to 60 calls/hour per caller. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
+    } else if (++e.n > 60 && !(await freeCapLiftedByLicence(ctx, deps))) {
+      throw Object.assign(new Error(`${CRYPTO_USAGE_TOOL} is limited to 60 calls/hour per caller without a licence. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
     }
   }
   return checkCryptoUsage(args, deps);
 }
 export async function handleCheckSwapIntent(args, ctx = {}, deps = {}) {
-  if (swapIntentRateLimited(ctx.identifier, ctx.licensed)) throw Object.assign(new Error(`${SWAP_INTENT_TOOL} is limited to 60 calls/hour per caller. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
+  if (swapIntentRateLimited(ctx.identifier, ctx.licensed) && !(await freeCapLiftedByLicence(ctx, deps))) throw Object.assign(new Error(`${SWAP_INTENT_TOOL} is limited to 60 calls/hour per caller without a licence. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
   return checkSwapIntent(args, deps);
 }
 function handleVerifyResult(args) {
