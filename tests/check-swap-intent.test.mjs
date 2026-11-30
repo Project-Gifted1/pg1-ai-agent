@@ -281,3 +281,24 @@ test('the ClawHub skill (skills/pg1-swap-check): valid frontmatter, only real in
   for (const f of named) assert.ok(allowed.includes(f), `${f} is not an intent field`);
   for (const code of md.match(/SWAP_[A-Z_]+/g)) assert.ok(SWAP_INTENT_CODES.includes(code), code);
 });
+
+test('output left in the router never matches: no sweep, or a sweep back to the router, is does_not_match (reported by a partner)', async () => {
+  const { ADDR, AS_OF, v3Input, sweepInput, execute, unsignedTx } = await import('../scripts/swap-intent-testset.mjs');
+  const intent = { chain_id: 8453, recipient: ADDR.owner, min_amount_out: '185000000', router: ADDR.router, as_of: AS_OF };
+  const run = (data) => checkSwapIntent({ transaction: unsignedTx({ data }), intent }, { log: () => {} });
+  for (const data of [
+    execute([0x00], [v3Input({ recipient: ADDR.routerHeld })]),
+    execute([0x00, 0x04], [v3Input({ recipient: ADDR.routerHeld }), sweepInput(ADDR.usdc, ADDR.routerHeld, 185000000n)])
+  ]) {
+    const r = run(data);
+    assert.equal(r.verdict, 'does_not_match');
+    assert.ok(r.reasons.some((x) => x.code === 'SWAP_OUTPUT_LEFT_IN_ROUTER'));
+    for (const check of ['recipient', 'min_amount_out']) assert.equal(r.intent_checks.find((x) => x.check === check).result, 'mismatch');
+  }
+  // Swept on to the owner it still matches.
+  assert.equal(run(execute([0x00, 0x04], [v3Input({ recipient: ADDR.routerHeld }), sweepInput(ADDR.usdc, ADDR.owner, 185000000n)])).verdict, 'matches_intent');
+  // Output to msg.sender without intent.signer: the recipient cannot be evaluated, so never matches_intent.
+  const unresolved = run(execute([0x00], [v3Input({ recipient: '0x0000000000000000000000000000000000000001' })]));
+  assert.notEqual(unresolved.verdict, 'matches_intent');
+  assert.equal(unresolved.intent_checks.find((x) => x.check === 'recipient').result, 'not_evaluated');
+});
