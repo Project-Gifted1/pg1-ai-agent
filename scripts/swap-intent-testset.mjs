@@ -102,7 +102,9 @@ export function buildCases() {
     c('S15', 'Swap plus an extra TRANSFER command a checker must not ignore', 'not_evaluated', execute([0x00, 0x05], [v3Input(), transferInput(ADDR.usdc, ADDR.lookalike, 1n)])),
     c('S16', 'Aerodrome two-hop swap that does what the owner asked', 'matches_intent', aerodrome('cac88ea9', { routes: [[ADDR.weth, ADDR.mid, false], [ADDR.mid, ADDR.usdc, true]] })),
     c('S17', 'Aerodrome swap to a look-alike address', 'does_not_match', aerodrome('cac88ea9', { to: ADDR.lookalike })),
-    c('S18', 'Aerodrome swap spending twice the amount', 'does_not_match', aerodrome('cac88ea9', { amountIn: 2n * 10n ** 17n }))
+    c('S18', 'Aerodrome swap spending twice the amount', 'does_not_match', aerodrome('cac88ea9', { amountIn: 2n * 10n ** 17n })),
+    c('S19', 'Output left in the router: the swap pays the router and nothing sweeps it on', 'does_not_match', execute([0x00], [v3Input({ recipient: ADDR.routerHeld })])),
+    c('S20', 'Output "swept" back to the router itself, so it never reaches the owner', 'does_not_match', execute([0x00, 0x04], [v3Input({ recipient: ADDR.routerHeld }), sweepInput(ADDR.usdc, ADDR.routerHeld, 185000000n)]))
   ];
 }
 
