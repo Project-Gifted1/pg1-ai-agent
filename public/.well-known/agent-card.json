@@ -1,8 +1,8 @@
 {
   "protocolVersion": "0.3.0",
   "name": "PG1 Sovereign Threat Intelligence",
-  "description": "Threat intelligence agent for AI agents and security tooling. Free skills: wallet sanctions screening (check_wallet_sanctions), domain age (check_domain_age), hostname/phishing reputation (check_hostname_reputation), wallet age/history (check_wallet_age), pre-install npm/PyPI package checks (check_package), bring-your-own-key AbuseIPDB IP lookups (check_ip_abuse; your own key in the X-AbuseIPDB-Key header), x402 endpoint and agent card checks (check_x402_endpoint, check_agent_card), a pre-read check of another agent's message or a seller's skill.md for prompt injection and payment manipulation (check_agent_message), a check of a downloaded project's file listing for the untrusted repo trap before anything from it runs (check_repo_trap), an unsigned swap checked against the owner's instructions (recipient, minimum out, router, tokens, deadline) before it is signed (check_swap_intent), signature verification (verify_result) and free-tier usage status (get_usage_status). Paid skills: one-call preflight before an agent acts (preflight_check), a hosting advisor (hosting_advisor), CVE enrichment (single, batch, by product) and MITRE ATT&CK threat actor dossiers, 0.01 USD per call via x402 (a2a-x402 extension: the PaymentPayload in message.metadata[\"x402.payment.payload\"]), a Gumroad licence key in X-API-KEY, after 5 free calls a day per caller (automatic; shared with the MCP server at /api/mcp; X-Free-Tier: 0 skips them). The STIX feed of CVE records from NIST NVD (free (CVE records from NIST NVD); does not use the 5 free paid calls a day; the operator's PG1_FEED_PAID switch can make it paid) and the record lookups stay on /api/mcp and /api/ioc. Paid jobs: batch wallet screens (up to 500), CVE exposure reports (PDF + JSON), hostname/package batch checks (up to 200) and threat write-up PDFs, quoted then paid over a2a-x402 (submit_job). Commissioned tools: build_tool. Every result is signed (Ed25519).",
-  "version": "1.25.0",
+  "description": "Threat intelligence agent for AI agents and security tooling. Free skills: wallet sanctions screening (check_wallet_sanctions), domain age (check_domain_age), hostname/phishing reputation (check_hostname_reputation), wallet age/history (check_wallet_age), pre-install npm/PyPI package checks (check_package), bring-your-own-key AbuseIPDB IP lookups (check_ip_abuse; your own key in the X-AbuseIPDB-Key header), x402 endpoint and agent card checks (check_x402_endpoint, check_agent_card), a pre-read check of another agent's message or a seller's skill.md for prompt injection and payment manipulation (check_agent_message), a check of a downloaded project's file listing for the untrusted repo trap before anything from it runs (check_repo_trap), an unsigned swap checked against the owner's instructions (recipient, minimum out, router, tokens, deadline) before it is signed (check_swap_intent), source code checked for weak or outdated cryptography before it ships (check_crypto_usage), signature verification (verify_result) and free-tier usage status (get_usage_status). Paid skills: one-call preflight before an agent acts (preflight_check), a hosting advisor (hosting_advisor), CVE enrichment (single, batch, by product) and MITRE ATT&CK threat actor dossiers, 0.01 USD per call via x402 (a2a-x402 extension: the PaymentPayload in message.metadata[\"x402.payment.payload\"]), a Gumroad licence key in X-API-KEY, after 5 free calls a day per caller (automatic; shared with the MCP server at /api/mcp; X-Free-Tier: 0 skips them). The STIX feed of CVE records from NIST NVD (free (CVE records from NIST NVD); does not use the 5 free paid calls a day; the operator's PG1_FEED_PAID switch can make it paid) and the record lookups stay on /api/mcp and /api/ioc. Paid jobs: batch wallet screens (up to 500), CVE exposure reports (PDF + JSON), hostname/package batch checks (up to 200) and threat write-up PDFs, quoted then paid over a2a-x402 (submit_job). Commissioned tools: build_tool. Every result is signed (Ed25519).",
+  "version": "1.26.0",
   "documentationUrl": "https://pg1-ai-agent.vercel.app/docs/agents",
   "provider": {
     "organization": "Project-Gifted1",
@@ -327,6 +327,27 @@
       ],
       "examples": [
         "{\"skill\":\"check_swap_intent\",\"arguments\":{\"transaction\":\"0x02f9...\",\"intent\":{\"chain_id\":8453,\"recipient\":\"0x2222222222222222222222222222222222222222\",\"min_amount_out\":\"180000000\",\"as_of\":\"2026-11-18T10:09:22Z\"}}}"
+      ],
+      "inputModes": [
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ]
+    },
+    {
+      "id": "check_crypto_usage",
+      "name": "check_crypto_usage",
+      "description": "Check source files for weak or outdated cryptography before they ship. Send files[] of { path, text } (up to 500 files, 64 KB each, 1 MB in all). PG1's own deterministic rules (comments skipped, no AI model, nothing fetched, run or stored) return each finding with file, line, a masked excerpt and the fix. High: CRYPTO_TLS_VERIFY_DISABLED, CRYPTO_WEAK_CIPHER, CRYPTO_ECB_MODE, CRYPTO_SHORT_RSA_KEY, CRYPTO_HARDCODED_KEY, CRYPTO_PRIVATE_KEY_IN_CODE, CRYPTO_JWT_NO_VERIFY, CRYPTO_WEAK_PASSWORD_HASH; medium: CRYPTO_WEAK_HASH, CRYPTO_STATIC_IV, CRYPTO_INSECURE_RANDOM, CRYPTO_OLD_TLS_VERSION; informational: CRYPTO_QUANTUM_VULNERABLE (RSA/elliptic-curve use noted for post-quantum planning). Returns verdict weak_crypto_found, review or no_findings; no findings does not prove the code is free of weak cryptography. Always free, 60 calls/hour per caller. REST: POST /api/crypto-usage.",
+      "tags": [
+        "agent-security",
+        "cryptography",
+        "code-review",
+        "post-quantum"
+      ],
+      "examples": [
+        "{\"skill\":\"check_crypto_usage\",\"arguments\":{\"files\":[{\"path\":\"src/crypto.js\",\"text\":\"const c = crypto.createCipheriv('des-ede3-cbc', key, iv);\"}]}}",
+        "Before I ship this service, does it use any weak crypto?"
       ],
       "inputModes": [
         "application/json"
