@@ -123,6 +123,26 @@ test('initialize declares tools, prompts and resources; prompts/list, resources/
   assert.deepEqual(ping.body, { jsonrpc: '2.0', result: {}, id: 8 });
 });
 
+test('server/discover (MCP 2026-07-28) answers without initialize: supported versions, capabilities, serverInfo, instructions, cache hints', async () => {
+  const { rows } = installFetch();
+  const res = await post({ jsonrpc: '2.0', id: 'discover-1', method: 'server/discover', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'ExampleClient', version: '1.0.0' } } } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.id, 'discover-1');
+  const r = res.body.result;
+  assert.equal(r.resultType, 'complete');
+  assert.deepEqual(r.supportedVersions, ['2025-06-18', '2025-03-26', '2024-11-05']);
+  assert.ok(!r.supportedVersions.includes('2026-07-28'), 'only versions PG1 actually serves');
+  assert.deepEqual(r.capabilities, MCP_SERVER_CAPABILITIES);
+  assert.equal(r._meta['io.modelcontextprotocol/serverInfo'].name, 'pg1-threat-intel');
+  assert.match(r._meta['io.modelcontextprotocol/serverInfo'].version, /^\d+\.\d+\.\d+$/);
+  assert.equal(r.ttlMs, 3600000);
+  assert.equal(r.cacheScope, 'public');
+  assert.ok(r.instructions.length > 0 && !/\bsafe\b/i.test(r.instructions));
+  assert.equal(res.body.error, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(!rows.some((x) => x.mcp_method === 'server/discover' && x.status === 'method_not_found'));
+});
+
 test('notifications never get an error: 202 with no body, recorded as ok, for every notifications/* method and any message without an id', async () => {
   const { rows } = installFetch();
   for (const body of [
