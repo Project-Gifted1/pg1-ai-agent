@@ -1,7 +1,7 @@
 ---
 name: pg1-swap-check
-description: Before you sign a swap, check the unsigned transaction against what the user asked for (who gets the output, the minimum amount, router, tokens, deadline). Free, offline decode by PG1; nothing is signed or sent.
-version: 1.0.0
+description: Before you sign a swap, check the unsigned transaction against what the user asked for (who gets the output, the minimum amount, router, tokens, deadline). Free check by PG1's API; the transaction and intent are sent to PG1 to decode, never signed, broadcast or kept.
+version: 1.1.0
 metadata:
   openclaw:
     requires:
@@ -13,7 +13,18 @@ metadata:
 
 Use this skill **every time an unsigned swap transaction is about to be signed**: one your agent built, or one a trading API, aggregator or another agent handed back to you. It catches a swap whose bytes don't match the order: output sent to a look-alike address, a minimum below what the user accepts, a different router or token, or an expired deadline.
 
-PG1 decodes the raw transaction bytes itself. It never trusts decoded fields that come with the transaction. It signs nothing, sends nothing and stores nothing. The check is free, with a limit of 60 calls an hour per caller.
+PG1 decodes the raw transaction bytes itself, with no chain lookups. It never trusts decoded fields that come with the transaction. It never signs or broadcasts anything. The check is free, with a limit of 60 calls an hour per caller.
+
+## What leaves the user's machine
+
+This check runs on PG1's API, not locally. Each call sends PG1, over HTTPS:
+
+- the unsigned transaction bytes;
+- the intent: chain, recipient wallet, tokens, amounts, minimum output and any limits you set.
+
+Together these show a planned trade before it is broadcast. PG1 uses them only to answer the call and does not keep them: its records hold the tool name, the result status, the timing, a hashed caller ID and the caller's country, never the transaction, addresses or amounts. No signing key or seed phrase is ever needed or sent; never include one.
+
+**Ask the user first.** Before the first check in a session, tell the user in one line that the unsigned swap and its intent will be sent to PG1 to be checked, and continue only if they agree. If they decline, don't call PG1; tell them the swap was not checked.
 
 ## When to use it
 
