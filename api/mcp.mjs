@@ -3,6 +3,13 @@
  * Endpoint: /api/mcp
  * Protocol: Model Context Protocol (MCP) over Streamable HTTP
  * Monetization: x402 (Base chain micropayments) & Gumroad license keys
+ * Version: 1.26.0 — ADD: new free tool check_crypto_usage (lib/cryptoUsage.mjs):
+ *   source files checked for weak or outdated cryptography (TLS checks off,
+ *   DES/RC4, ECB, short RSA keys, hard-coded keys, MD5/SHA-1, static IVs,
+ *   insecure random, old TLS, unverified JWTs), with a fix per finding and a
+ *   post-quantum note for RSA/EC use. Deterministic, never stored. Always
+ *   free (60/hour per caller).
+ *
  * Version: 1.25.0 — ADD: new free tool check_swap_intent (lib/swapIntent.mjs):
  *   an unsigned EIP-1559 swap (Universal Router execute) decoded from its raw
  *   bytes and checked against the owner's intent (recipient, minimum out,
@@ -194,6 +201,7 @@ import { checkPackage, normalizePackageInput, buildPackageResult, packageCheckFa
 import { PREFLIGHT_DEF, PREFLIGHT_TOOL, runPreflight } from '../lib/preflight.mjs';
 import { checkX402Endpoint, checkAgentCard } from '../lib/agentChecks.mjs';
 import { checkAgentMessage, AGENT_MESSAGE_KINDS, AGENT_MESSAGE_MAX_BYTES } from '../lib/agentMessage.mjs';
+import { checkCryptoUsage, CRYPTO_USAGE_TOOL, CRYPTO_USAGE_CODES, CRYPTO_USAGE_MAX_FILES, CRYPTO_USAGE_MAX_FILE_BYTES, CRYPTO_USAGE_MAX_PATH } from '../lib/cryptoUsage.mjs';
 import { checkSwapIntent, SWAP_INTENT_TOOL, SWAP_INTENT_CODES, SWAP_INTENT_MAX_TX_HEX } from '../lib/swapIntent.mjs';
 import { checkRepoTrap, REPO_TRAP_TOOL, REPO_TRAP_CODES, REPO_TRAP_MAX_FILES, REPO_TRAP_MAX_PATH, REPO_TRAP_MAX_TEXT_BYTES, REPO_TRAP_MAX_TOTAL_TEXT_BYTES, REPO_TRAP_MAX_MAGIC_BYTES, REPO_TRAP_MAX_NAME } from '../lib/repoTrap.mjs';
 import { signResult, verifySignedResult, publicJwks, addJwksLink, MCP_SIGNATURE_META, pg1Version } from '../lib/signing.mjs';
@@ -413,6 +421,65 @@ export const REPO_TRAP_DEF = {
     required: ['verdict', 'risk', 'summary', 'files_checked', 'findings', 'advice']
   }
 };
+// check_crypto_usage (1.26.0): lib/cryptoUsage.mjs.
+export const CRYPTO_USAGE_DEF = {
+  name: CRYPTO_USAGE_TOOL,
+  description: 'PG1 Sovereign Threat Intelligence: checks source code for weak or outdated cryptography BEFORE it ships. Send the files you already have: files[] of { path, text } (up to 500 files, 64 KB each, 1 MB in all; JavaScript/TypeScript, Python, Java/Kotlin, Go, PHP, Ruby, C#, shell and config files). PG1 matches deterministic rules line by line (comments skipped, no AI model, nothing fetched or run) and returns each finding with its file, line, a masked excerpt (secrets are cut) and the fix. High: CRYPTO_TLS_VERIFY_DISABLED (certificate checks off), CRYPTO_WEAK_CIPHER (DES, 3DES, RC4, Blowfish, RC2), CRYPTO_ECB_MODE (including Java "AES"), CRYPTO_SHORT_RSA_KEY (under 2048 bits), CRYPTO_HARDCODED_KEY, CRYPTO_PRIVATE_KEY_IN_CODE, CRYPTO_JWT_NO_VERIFY, CRYPTO_WEAK_PASSWORD_HASH. Medium: CRYPTO_WEAK_HASH (MD5/SHA-1; fine for non-security checksums), CRYPTO_STATIC_IV, CRYPTO_INSECURE_RANDOM, CRYPTO_OLD_TLS_VERSION. Informational: CRYPTO_QUANTUM_VULNERABLE (RSA or elliptic-curve public-key use: not broken today, noted for post-quantum migration planning; never flags on its own). Returns verdict weak_crypto_found (any high), review (medium only) or no_findings, with counts per code and files not inspected. No findings does not prove the code is free of weak cryptography; never "safe". Nothing is stored: only the verdict and reason codes are logged. Always free (60/hour per caller).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      files: {
+        type: 'array',
+        minItems: 1,
+        maxItems: CRYPTO_USAGE_MAX_FILES,
+        description: `The source files to check, up to ${CRYPTO_USAGE_MAX_FILES}.`,
+        items: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', maxLength: CRYPTO_USAGE_MAX_PATH, description: 'Path relative to the project root, such as "src/server.js"; the extension picks the language.' },
+            text: { type: 'string', description: `The file's text (UTF-8), up to ${CRYPTO_USAGE_MAX_FILE_BYTES / 1024} KB; larger files are listed as not inspected.` }
+          },
+          required: ['path', 'text'],
+          additionalProperties: false
+        }
+      },
+      name: { type: 'string', maxLength: 200, description: 'Optional: a label for the project, echoed back. Never stored.' }
+    },
+    required: ['files'],
+    additionalProperties: false
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      verdict: { type: 'string', enum: ['no_findings', 'review', 'weak_crypto_found'] },
+      summary: { type: 'string' },
+      name: { type: 'string' },
+      files_checked: { type: 'integer' },
+      bytes_checked: { type: 'integer' },
+      counts: { type: 'object' },
+      findings: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            code: { type: 'string', enum: [...CRYPTO_USAGE_CODES] },
+            severity: { type: 'string', enum: ['high', 'medium', 'info'] },
+            path: { type: 'string' },
+            line: { type: 'integer' },
+            excerpt: { type: 'string' },
+            fix: { type: 'string' }
+          },
+          required: ['code', 'severity', 'path', 'line', 'fix']
+        }
+      },
+      not_inspected: { type: 'array', items: { type: 'string' } },
+      rules_version: { type: 'string' },
+      note: { type: 'string' },
+      ...RESPONSE_META_OUTPUT_PROPERTIES
+    },
+    required: ['verdict', 'summary', 'files_checked', 'findings']
+  }
+};
 // check_swap_intent (1.25.0): lib/swapIntent.mjs.
 const SWAP_ADDRESS = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' };
 const SWAP_AMOUNT = { type: 'string', pattern: '^[0-9]{1,78}$' };
@@ -502,6 +569,7 @@ const EDGE_TOOLS = [
   AGENT_MESSAGE_DEF,
   REPO_TRAP_DEF,
   SWAP_INTENT_DEF,
+  CRYPTO_USAGE_DEF,
   {
     name: 'verify_result',
     description: 'PG1 Sovereign Threat Intelligence: verifies that a result really came from PG1, unchanged. Every PG1 tool result is signed (Ed25519) over its request hash, result, sources, timestamp and PG1 version; the signature is in result._meta["pg1/signature"] (MCP), the task\'s metadata["pg1.signature"] (A2A) or "signature" (REST). Give the result object and the signature block; optionally tool and arguments to check it answers that exact request. Public keys: https://pg1-ai-agent.vercel.app/.well-known/pg1-signing-key (JWKS); you can verify offline without this tool. Always free.',
@@ -3427,7 +3495,7 @@ export function resolveTestFixture(toolName, args) {
   return outcome;
 }
 
-const STRUCTURED_CONTENT_TOOLS = new Set(['check_wallet_sanctions', 'check_domain_age', 'check_hostname_reputation', 'check_wallet_age', 'check_ip_abuse', 'check_package', 'check_agent_message', 'check_repo_trap', 'check_swap_intent']);
+const STRUCTURED_CONTENT_TOOLS = new Set(['check_wallet_sanctions', 'check_domain_age', 'check_hostname_reputation', 'check_wallet_age', 'check_ip_abuse', 'check_package', 'check_agent_message', 'check_repo_trap', 'check_swap_intent', 'check_crypto_usage']);
 
 function sendMcpFixtureResponse(res, toolName, outcome, requestId, pg1RequestId) {
   if (outcome.type === 'service_unavailable') {
@@ -3913,6 +3981,7 @@ export const READ_ONLY_TOOL_RUNNERS = Object.freeze({
   check_agent_message: (args, ctx) => handleCheckAgentMessage(args, ctx),
   check_repo_trap: (args, ctx) => handleCheckRepoTrap(args, ctx),
   check_swap_intent: (args, ctx) => handleCheckSwapIntent(args, ctx),
+  check_crypto_usage: (args, ctx) => handleCheckCryptoUsage(args, ctx),
   verify_result: (args) => handleVerifyResult(args)
 });
 
@@ -4040,6 +4109,23 @@ function swapIntentRateLimited(identifier, licensed) {
   e.n++;
   return e.n > 60;
 }
+// check_crypto_usage (1.26.0): always free, its own 60/hour counter per
+// caller. Pure (no network); never cached (the files may hold secrets).
+const cryptoUsageLimits = new Map();
+export function resetCryptoUsageRateLimit() { cryptoUsageLimits.clear(); }
+export async function handleCheckCryptoUsage(args, ctx = {}, deps = {}) {
+  if (!ctx.licensed && ctx.identifier && ctx.identifier !== 'unknown') {
+    const now = Date.now();
+    const e = cryptoUsageLimits.get(ctx.identifier);
+    if (!e || e.start + RATE_LIMIT_WINDOW_MS < now) {
+      if (cryptoUsageLimits.size > 20000) cryptoUsageLimits.clear(); // bounded memory per instance
+      cryptoUsageLimits.set(ctx.identifier, { start: now, n: 1 });
+    } else if (++e.n > 60) {
+      throw Object.assign(new Error(`${CRYPTO_USAGE_TOOL} is limited to 60 calls/hour per caller. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
+    }
+  }
+  return checkCryptoUsage(args, deps);
+}
 export async function handleCheckSwapIntent(args, ctx = {}, deps = {}) {
   if (swapIntentRateLimited(ctx.identifier, ctx.licensed)) throw Object.assign(new Error(`${SWAP_INTENT_TOOL} is limited to 60 calls/hour per caller. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
   return checkSwapIntent(args, deps);
@@ -4164,6 +4250,7 @@ export const TOOL_SOURCE_LABELS = {
   check_agent_message: 'PG1 message rules',
   check_repo_trap: 'PG1 repo rules',
   check_swap_intent: 'PG1 transaction decoder',
+  check_crypto_usage: 'PG1 crypto rules',
   verify_result: 'PG1 signing keys'
 };
 
