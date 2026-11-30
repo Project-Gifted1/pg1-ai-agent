@@ -4275,11 +4275,90 @@ export const MCP_SERVER_CAPABILITIES = Object.freeze({
   resources: { subscribe: false, listChanged: false }
 });
 
-// The MCP protocol versions PG1 serves, newest first. PG1 uses the
-// initialize handshake; it does not yet serve the 2026-07-28 per-request
-// _meta lifecycle, so that version is not listed and a modern client falls
-// back to initialize, as the spec intends.
-export const MCP_SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03-26', '2024-11-05']);
+// The MCP protocol versions PG1 serves, newest first. PG1 is dual-era:
+//   modern (2026-07-28): stateless, version and client info in each
+//     request's _meta, MCP-Protocol-Version / Mcp-Method / Mcp-Name headers
+//     checked against the body, every result tagged resultType "complete";
+//   legacy (2025-11-25 and earlier): the initialize handshake, as before.
+export const MCP_MODERN_PROTOCOL_VERSIONS = Object.freeze(['2026-07-28']);
+export const MCP_LEGACY_PROTOCOL_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([...MCP_MODERN_PROTOCOL_VERSIONS, ...MCP_LEGACY_PROTOCOL_VERSIONS]);
+const MCP_PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion';
+const MCP_SERVER_INFO_META = 'io.modelcontextprotocol/serverInfo';
+// Results that carry cache hints in 2026-07-28 (CacheableResult).
+const MCP_CACHEABLE_METHODS = new Set(['server/discover', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'resources/read']);
+const MCP_NAMED_METHODS = { 'tools/call': 'name', 'prompts/get': 'name', 'resources/read': 'uri' };
+
+// A Mcp-Name / Mcp-Param value, Base64 sentinel decoded (=?base64?...?=).
+function decodeMcpHeaderValue(v) {
+  const m = /^=\?base64\?([A-Za-z0-9+/=]*)\?=$/.exec(String(v));
+  if (!m) return String(v);
+  try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return null; }
+}
+
+// Is this a modern (2026-07-28) request, and is it well formed?
+//   -> null (legacy: initialize era, nothing to check)
+//   -> { version } (modern and valid)
+//   -> { status, error } (reject: header mismatch or unsupported version)
+export function modernMcpRequest(headers, method, params) {
+  const h = (name) => { const v = headers && (headers[name] ?? headers[name.toLowerCase()]); return Array.isArray(v) ? v[0] : v; };
+  const meta = params && typeof params === 'object' && params._meta && typeof params._meta === 'object' ? params._meta : null;
+  const bodyVersion = meta ? meta[MCP_PROTOCOL_VERSION_META] : undefined;
+  const headerVersion = h('mcp-protocol-version');
+  const mismatch = (message) => ({ status: 400, error: { code: -32020, message: `Header mismatch: ${message}` } });
+  // server/discover is how a client finds out what PG1 speaks: always
+  // answered (modern-shaped when the body is modern), never rejected.
+  if (method === 'server/discover') return MCP_MODERN_PROTOCOL_VERSIONS.includes(String(bodyVersion)) ? { version: String(bodyVersion) } : null;
+  if (bodyVersion === undefined) {
+    if (headerVersion && MCP_MODERN_PROTOCOL_VERSIONS.includes(String(headerVersion))) return mismatch(`MCP-Protocol-Version header is ${headerVersion} but the body's _meta has no ${MCP_PROTOCOL_VERSION_META}`);
+    return null;
+  }
+  if (!MCP_MODERN_PROTOCOL_VERSIONS.includes(String(bodyVersion))) {
+    return { status: 400, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: [...MCP_SUPPORTED_PROTOCOL_VERSIONS], requested: String(bodyVersion) } } };
+  }
+  if (!headerVersion) return mismatch('the MCP-Protocol-Version header is missing');
+  if (String(headerVersion) !== String(bodyVersion)) return mismatch(`MCP-Protocol-Version header ${headerVersion} does not match the body's ${bodyVersion}`);
+  const headerMethod = h('mcp-method');
+  if (!headerMethod) return mismatch('the Mcp-Method header is missing');
+  if (String(headerMethod) !== method) return mismatch(`Mcp-Method header '${headerMethod}' does not match body value '${method}'`);
+  const field = MCP_NAMED_METHODS[method];
+  if (field) {
+    const headerName = h('mcp-name');
+    if (headerName === undefined || headerName === null || headerName === '') return mismatch('the Mcp-Name header is missing');
+    const decoded = decodeMcpHeaderValue(headerName);
+    const bodyName = params ? params[field] : undefined;
+    if (decoded === null || decoded !== String(bodyName)) return mismatch(`Mcp-Name header value does not match body value '${String(bodyName).slice(0, 80)}'`);
+  }
+  return { version: String(bodyVersion) };
+}
+
+// A modern request's response: every result gets resultType "complete" and
+// serverInfo in its _meta, list results get cache hints, and an unknown
+// method is HTTP 404 (JSON-RPC -32601), as 2026-07-28 says.
+function modernizeResponse(res, method) {
+  const origStatus = res.status.bind(res);
+  const origJson = res.json.bind(res);
+  const origEnd = res.end.bind(res);
+  let pending = null;
+  res.status = (c) => { pending = c; return res; };
+  res.end = (...a) => { if (pending !== null) origStatus(pending); return origEnd(...a); };
+  res.json = (b) => {
+    let code = pending === null ? 200 : pending;
+    if (b && typeof b === 'object' && !Array.isArray(b)) {
+      if (b.result && typeof b.result === 'object' && !Array.isArray(b.result)) {
+        const r = { resultType: 'complete', ...b.result };
+        r._meta = { ...(b.result._meta || {}), [MCP_SERVER_INFO_META]: { name: 'pg1-threat-intel', version: pg1Version() } };
+        if (MCP_CACHEABLE_METHODS.has(method)) { if (r.ttlMs === undefined) r.ttlMs = 3600000; if (r.cacheScope === undefined) r.cacheScope = 'public'; }
+        b = { ...b, result: r };
+      } else if (b.error && b.error.code === -32601) {
+        code = 404;
+      }
+    }
+    origStatus(code);
+    return origJson(b);
+  };
+  return res;
+}
 export const MCP_DISCOVER_INSTRUCTIONS = 'PG1 Sovereign Threat Intelligence: threat-intelligence and pre-sign checks for AI agents (wallets, domains, swaps, agent cards, messages, code). Call tools/list for the tools; the free checks need no key. Guide: https://pg1-ai-agent.vercel.app/llms.txt';
 
 // server/discover (MCP 2026-07-28, which servers MUST implement): identity,
@@ -4404,6 +4483,14 @@ export default async function handler(req, res) {
     recordMcpRequestTelemetry(req, method, 'ok');
     return res.status(202).end();
   }
+  // MCP 2026-07-28 (modern) requests carry their version in _meta; check
+  // the mirrored headers, then tag every answer the modern way.
+  const modern = modernMcpRequest(req.headers || {}, method, params);
+  if (modern && modern.error) {
+    recordMcpRequestTelemetry(req, method, 'client_error');
+    return res.status(modern.status).json({ jsonrpc: '2.0', error: { ...modern.error, data: { ...(modern.error.data || {}), request_id: pg1RequestId } }, id: requestId });
+  }
+  if (modern) modernizeResponse(res, method);
   // Set for every tools/call (fixtures included); recorded in the finally
   // below, after the response has been written.
   let callTelemetry = null;
@@ -4417,7 +4504,7 @@ export default async function handler(req, res) {
       recordTelemetry({ eventType: 'initialize', endpoint: '/api/mcp', status: 'ok', clientName: clientInfo.name, clientVersion: clientInfo.version, callerHash: requestCallerHash(req), countryCode: requestCountry(req), callerKind: callerKindOf(req) });
       return res.status(200).json({
         jsonrpc: '2.0',
-        result: { protocolVersion: MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : MCP_SUPPORTED_PROTOCOL_VERSIONS[0], capabilities: MCP_SERVER_CAPABILITIES, serverInfo: { name: 'pg1-threat-intel', version: pg1Version() } },
+        result: { protocolVersion: MCP_LEGACY_PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : MCP_LEGACY_PROTOCOL_VERSIONS[0], capabilities: MCP_SERVER_CAPABILITIES, serverInfo: { name: 'pg1-threat-intel', version: pg1Version() } },
         id: requestId
       });
     }
