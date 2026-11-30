@@ -123,6 +123,75 @@ test('initialize declares tools, prompts and resources; prompts/list, resources/
   assert.deepEqual(ping.body, { jsonrpc: '2.0', result: {}, id: 8 });
 });
 
+test('MCP 2026-07-28 (modern) clients: stateless tools/list and tools/call with _meta and headers; mismatches, unknown versions and unknown methods answered as the spec says; legacy initialize unchanged', async () => {
+  installFetch();
+  const V = '2026-07-28';
+  const meta = { 'io.modelcontextprotocol/protocolVersion': V, 'io.modelcontextprotocol/clientInfo': { name: 'ModernClient', version: '1.0.0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
+  const hdr = (method, name) => ({ 'mcp-protocol-version': V, 'mcp-method': method, ...(name ? { 'mcp-name': name } : {}) });
+  const list = await post({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: meta } }, hdr('tools/list'));
+  assert.equal(list.statusCode, 200);
+  assert.equal(list.body.result.resultType, 'complete');
+  assert.ok(list.body.result.tools.length > 5);
+  assert.equal(list.body.result.ttlMs, 3600000);
+  assert.equal(list.body.result.cacheScope, 'public');
+  assert.equal(list.body.result._meta['io.modelcontextprotocol/serverInfo'].name, 'pg1-threat-intel');
+  const call = await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'verify_result', arguments: { result: {}, signature: 'x' }, _meta: meta } }, hdr('tools/call', 'verify_result'));
+  assert.equal(call.statusCode, 200);
+  assert.equal(call.body.result.resultType, 'complete');
+  // Base64-sentinel Mcp-Name is decoded before comparing.
+  const b64 = `=?base64?${Buffer.from('verify_result').toString('base64')}?=`;
+  assert.equal((await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'verify_result', arguments: { result: {}, signature: 'x' }, _meta: meta } }, hdr('tools/call', b64))).statusCode, 200);
+  // Header problems: 400 HeaderMismatch (-32020).
+  for (const headers of [{}, { ...hdr('tools/list'), 'mcp-protocol-version': '2025-06-18' }, { 'mcp-protocol-version': V }, hdr('tools/call')]) {
+    const r = await post({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: { _meta: meta } }, headers);
+    assert.equal(r.statusCode, 400, JSON.stringify(headers));
+    assert.equal(r.body.error.code, -32020);
+  }
+  const wrongName = await post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'verify_result', arguments: {}, _meta: meta } }, hdr('tools/call', 'check_wallet_age'));
+  assert.equal(wrongName.statusCode, 400);
+  assert.equal(wrongName.body.error.code, -32020);
+  // A header saying modern with no _meta version is a mismatch too.
+  assert.equal((await post({ jsonrpc: '2.0', id: 6, method: 'tools/list' }, hdr('tools/list'))).body.error.code, -32020);
+  // Unknown version: 400 UnsupportedProtocolVersion (-32022) listing what PG1 supports.
+  const old = await post({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: { _meta: { ...meta, 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } } }, { ...hdr('tools/list'), 'mcp-protocol-version': '1900-01-01' });
+  assert.equal(old.statusCode, 400);
+  assert.equal(old.body.error.code, -32022);
+  assert.deepEqual(old.body.error.data.supported, ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
+  assert.equal(old.body.error.data.requested, '1900-01-01');
+  // Unknown method, modern: HTTP 404 with -32601.
+  const unknown = await post({ jsonrpc: '2.0', id: 8, method: 'no/such_method', params: { _meta: meta } }, hdr('no/such_method'));
+  assert.equal(unknown.statusCode, 404);
+  assert.equal(unknown.body.error.code, -32601);
+  // Legacy clients are unchanged: initialize negotiates, unknown method stays 200, no resultType added.
+  const init = await post({ jsonrpc: '2.0', id: 9, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'old', version: '1' } } }, { 'mcp-protocol-version': '2025-11-25' });
+  assert.equal(init.body.result.protocolVersion, '2025-11-25');
+  assert.equal((await post({ jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).body.result.protocolVersion, '2025-06-18');
+  assert.equal((await post({ jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocolVersion: '2026-07-28' } })).body.result.protocolVersion, '2025-11-25');
+  const legacyList = await post({ jsonrpc: '2.0', id: 12, method: 'tools/list' }, { 'mcp-protocol-version': '2025-06-18' });
+  assert.equal(legacyList.statusCode, 200);
+  assert.equal(legacyList.body.result.resultType, undefined);
+  assert.equal((await post({ jsonrpc: '2.0', id: 13, method: 'no/such_method' })).statusCode, 200);
+});
+
+test('server/discover (MCP 2026-07-28) answers without initialize: supported versions, capabilities, serverInfo, instructions, cache hints', async () => {
+  const { rows } = installFetch();
+  const res = await post({ jsonrpc: '2.0', id: 'discover-1', method: 'server/discover', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'ExampleClient', version: '1.0.0' } } } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.id, 'discover-1');
+  const r = res.body.result;
+  assert.equal(r.resultType, 'complete');
+  assert.deepEqual(r.supportedVersions, ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
+  assert.deepEqual(r.capabilities, MCP_SERVER_CAPABILITIES);
+  assert.equal(r._meta['io.modelcontextprotocol/serverInfo'].name, 'pg1-threat-intel');
+  assert.match(r._meta['io.modelcontextprotocol/serverInfo'].version, /^\d+\.\d+\.\d+$/);
+  assert.equal(r.ttlMs, 3600000);
+  assert.equal(r.cacheScope, 'public');
+  assert.ok(r.instructions.length > 0 && !/\bsafe\b/i.test(r.instructions));
+  assert.equal(res.body.error, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(!rows.some((x) => x.mcp_method === 'server/discover' && x.status === 'method_not_found'));
+});
+
 test('notifications never get an error: 202 with no body, recorded as ok, for every notifications/* method and any message without an id', async () => {
   const { rows } = installFetch();
   for (const body of [

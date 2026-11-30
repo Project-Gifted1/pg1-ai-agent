@@ -485,7 +485,7 @@ const SWAP_ADDRESS = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' };
 const SWAP_AMOUNT = { type: 'string', pattern: '^[0-9]{1,78}$' };
 export const SWAP_INTENT_DEF = {
   name: SWAP_INTENT_TOOL,
-  description: 'PG1 Sovereign Threat Intelligence: checks an unsigned swap against the owner\'s instructions BEFORE it reaches the signer. Send the EIP-1559 transaction (type 0x02, unsigned or signed) as hex and the intent: chain_id, recipient (who must receive the output) and min_amount_out (the floor, in the output token\'s smallest units) are required; router (one permitted address or a list), token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer (to resolve output sent to msg.sender), as_of (the reference time for the deadline; now by default), max_deadline_seconds and max_fee_bips are optional, and each one you give is checked. Optionally expected_sha256 of the transaction bytes. PG1 decodes the raw bytes itself (never trusts decoded fields sent alongside): the Universal Router\'s execute(bytes,bytes[],uint256) or execute(bytes,bytes[]) with V3_SWAP_EXACT_IN, V2_SWAP_EXACT_IN, SWEEP, UNWRAP_WETH, WRAP_ETH, PERMIT2_PERMIT (the permit must name the router as spender) and PAY_PORTION (interface fees, checked against max_fee_bips), following output held by the router (address(2)) to where it is swept or unwrapped; and the Aerodrome / Velodrome v2 router\'s exact-input swaps (swapExactTokensForTokens, swapExactETHForTokens, swapExactTokensForETH and their fee-on-transfer variants). Any other function or command is reported as not evaluated, never guessed. Reason codes, high: SWAP_RECIPIENT_MISMATCH, SWAP_MIN_OUT_BELOW_FLOOR (with the shortfall), SWAP_ROUTER_NOT_PERMITTED, SWAP_CHAIN_MISMATCH, SWAP_TOKEN_MISMATCH, SWAP_AMOUNT_IN_MISMATCH, SWAP_NATIVE_VALUE_MISMATCH, SWAP_DEADLINE_PASSED, SWAP_PERMIT_SPENDER_NOT_ROUTER, SWAP_TX_DIGEST_MISMATCH; medium: SWAP_FEE_TIER_MISMATCH, SWAP_PAYER_MISMATCH, SWAP_DEADLINE_TOO_FAR, SWAP_NO_DEADLINE, SWAP_FEE_ABOVE_LIMIT; SWAP_INTENT_NOT_EVALUATED makes the status unknown. Returns verdict does_not_match, review, not_evaluated or matches_intent, one intent_checks row per field (match, mismatch or not_evaluated, with expected and actual), the decoded transaction and commands, and where each output goes. matches_intent means the transaction does what the intent asks; it does not judge the tokens, router, price or anything on chain, and is never "safe" or advice to sign. Deterministic, no network, no AI model; nothing is signed, sent or stored. Always free (60/hour per caller).',
+  description: 'PG1 Sovereign Threat Intelligence: checks an unsigned swap against the owner\'s instructions BEFORE it reaches the signer. Send the EIP-1559 transaction (type 0x02, unsigned or signed) as hex and the intent: chain_id, recipient (who must receive the output) and min_amount_out (the floor, in the output token\'s smallest units) are required; router (one permitted address or a list), token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer (to resolve output sent to msg.sender), as_of (the reference time for the deadline; now by default), max_deadline_seconds and max_fee_bips are optional, and each one you give is checked. Optionally expected_sha256 of the transaction bytes. PG1 decodes the raw bytes itself (never trusts decoded fields sent alongside): the Universal Router\'s execute(bytes,bytes[],uint256) or execute(bytes,bytes[]) with V3_SWAP_EXACT_IN, V2_SWAP_EXACT_IN, SWEEP, UNWRAP_WETH, WRAP_ETH, PERMIT2_PERMIT (the permit must name the router as spender) and PAY_PORTION (interface fees, checked against max_fee_bips), following output held by the router (address(2)) to where it is swept or unwrapped; and the Aerodrome / Velodrome v2 router\'s exact-input swaps (swapExactTokensForTokens, swapExactETHForTokens, swapExactTokensForETH and their fee-on-transfer variants). Any other function or command is reported as not evaluated, never guessed. Reason codes, high: SWAP_RECIPIENT_MISMATCH, SWAP_MIN_OUT_BELOW_FLOOR (with the shortfall), SWAP_ROUTER_NOT_PERMITTED, SWAP_CHAIN_MISMATCH, SWAP_TOKEN_MISMATCH, SWAP_AMOUNT_IN_MISMATCH, SWAP_NATIVE_VALUE_MISMATCH, SWAP_DEADLINE_PASSED, SWAP_PERMIT_SPENDER_NOT_ROUTER, SWAP_OUTPUT_LEFT_IN_ROUTER (output the router still holds at the end, which anyone could sweep), SWAP_TX_DIGEST_MISMATCH; medium: SWAP_FEE_TIER_MISMATCH, SWAP_PAYER_MISMATCH, SWAP_DEADLINE_TOO_FAR, SWAP_NO_DEADLINE, SWAP_FEE_ABOVE_LIMIT; SWAP_INTENT_NOT_EVALUATED makes the status unknown. Returns verdict does_not_match, review, not_evaluated or matches_intent, one intent_checks row per field (match, mismatch or not_evaluated, with expected and actual), the decoded transaction and commands, and where each output goes. matches_intent means the transaction does what the intent asks; it does not judge the tokens, router, price or anything on chain, and is never "safe" or advice to sign. Deterministic, no network, no AI model; nothing is signed, sent or stored. Always free (60/hour per caller).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -4275,6 +4275,106 @@ export const MCP_SERVER_CAPABILITIES = Object.freeze({
   resources: { subscribe: false, listChanged: false }
 });
 
+// The MCP protocol versions PG1 serves, newest first. PG1 is dual-era:
+//   modern (2026-07-28): stateless, version and client info in each
+//     request's _meta, MCP-Protocol-Version / Mcp-Method / Mcp-Name headers
+//     checked against the body, every result tagged resultType "complete";
+//   legacy (2025-11-25 and earlier): the initialize handshake, as before.
+export const MCP_MODERN_PROTOCOL_VERSIONS = Object.freeze(['2026-07-28']);
+export const MCP_LEGACY_PROTOCOL_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([...MCP_MODERN_PROTOCOL_VERSIONS, ...MCP_LEGACY_PROTOCOL_VERSIONS]);
+const MCP_PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion';
+const MCP_SERVER_INFO_META = 'io.modelcontextprotocol/serverInfo';
+// Results that carry cache hints in 2026-07-28 (CacheableResult).
+const MCP_CACHEABLE_METHODS = new Set(['server/discover', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'resources/read']);
+const MCP_NAMED_METHODS = { 'tools/call': 'name', 'prompts/get': 'name', 'resources/read': 'uri' };
+
+// A Mcp-Name / Mcp-Param value, Base64 sentinel decoded (=?base64?...?=).
+function decodeMcpHeaderValue(v) {
+  const m = /^=\?base64\?([A-Za-z0-9+/=]*)\?=$/.exec(String(v));
+  if (!m) return String(v);
+  try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return null; }
+}
+
+// Is this a modern (2026-07-28) request, and is it well formed?
+//   -> null (legacy: initialize era, nothing to check)
+//   -> { version } (modern and valid)
+//   -> { status, error } (reject: header mismatch or unsupported version)
+export function modernMcpRequest(headers, method, params) {
+  const h = (name) => { const v = headers && (headers[name] ?? headers[name.toLowerCase()]); return Array.isArray(v) ? v[0] : v; };
+  const meta = params && typeof params === 'object' && params._meta && typeof params._meta === 'object' ? params._meta : null;
+  const bodyVersion = meta ? meta[MCP_PROTOCOL_VERSION_META] : undefined;
+  const headerVersion = h('mcp-protocol-version');
+  const mismatch = (message) => ({ status: 400, error: { code: -32020, message: `Header mismatch: ${message}` } });
+  // server/discover is how a client finds out what PG1 speaks: always
+  // answered (modern-shaped when the body is modern), never rejected.
+  if (method === 'server/discover') return MCP_MODERN_PROTOCOL_VERSIONS.includes(String(bodyVersion)) ? { version: String(bodyVersion) } : null;
+  if (bodyVersion === undefined) {
+    if (headerVersion && MCP_MODERN_PROTOCOL_VERSIONS.includes(String(headerVersion))) return mismatch(`MCP-Protocol-Version header is ${headerVersion} but the body's _meta has no ${MCP_PROTOCOL_VERSION_META}`);
+    return null;
+  }
+  if (!MCP_MODERN_PROTOCOL_VERSIONS.includes(String(bodyVersion))) {
+    return { status: 400, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: [...MCP_SUPPORTED_PROTOCOL_VERSIONS], requested: String(bodyVersion) } } };
+  }
+  if (!headerVersion) return mismatch('the MCP-Protocol-Version header is missing');
+  if (String(headerVersion) !== String(bodyVersion)) return mismatch(`MCP-Protocol-Version header ${headerVersion} does not match the body's ${bodyVersion}`);
+  const headerMethod = h('mcp-method');
+  if (!headerMethod) return mismatch('the Mcp-Method header is missing');
+  if (String(headerMethod) !== method) return mismatch(`Mcp-Method header '${headerMethod}' does not match body value '${method}'`);
+  const field = MCP_NAMED_METHODS[method];
+  if (field) {
+    const headerName = h('mcp-name');
+    if (headerName === undefined || headerName === null || headerName === '') return mismatch('the Mcp-Name header is missing');
+    const decoded = decodeMcpHeaderValue(headerName);
+    const bodyName = params ? params[field] : undefined;
+    if (decoded === null || decoded !== String(bodyName)) return mismatch(`Mcp-Name header value does not match body value '${String(bodyName).slice(0, 80)}'`);
+  }
+  return { version: String(bodyVersion) };
+}
+
+// A modern request's response: every result gets resultType "complete" and
+// serverInfo in its _meta, list results get cache hints, and an unknown
+// method is HTTP 404 (JSON-RPC -32601), as 2026-07-28 says.
+function modernizeResponse(res, method) {
+  const origStatus = res.status.bind(res);
+  const origJson = res.json.bind(res);
+  const origEnd = res.end.bind(res);
+  let pending = null;
+  res.status = (c) => { pending = c; return res; };
+  res.end = (...a) => { if (pending !== null) origStatus(pending); return origEnd(...a); };
+  res.json = (b) => {
+    let code = pending === null ? 200 : pending;
+    if (b && typeof b === 'object' && !Array.isArray(b)) {
+      if (b.result && typeof b.result === 'object' && !Array.isArray(b.result)) {
+        const r = { resultType: 'complete', ...b.result };
+        r._meta = { ...(b.result._meta || {}), [MCP_SERVER_INFO_META]: { name: 'pg1-threat-intel', version: pg1Version() } };
+        if (MCP_CACHEABLE_METHODS.has(method)) { if (r.ttlMs === undefined) r.ttlMs = 3600000; if (r.cacheScope === undefined) r.cacheScope = 'public'; }
+        b = { ...b, result: r };
+      } else if (b.error && b.error.code === -32601) {
+        code = 404;
+      }
+    }
+    origStatus(code);
+    return origJson(b);
+  };
+  return res;
+}
+export const MCP_DISCOVER_INSTRUCTIONS = 'PG1 Sovereign Threat Intelligence: threat-intelligence and pre-sign checks for AI agents (wallets, domains, swaps, agent cards, messages, code). Call tools/list for the tools; the free checks need no key. Guide: https://pg1-ai-agent.vercel.app/llms.txt';
+
+// server/discover (MCP 2026-07-28, which servers MUST implement): identity,
+// capabilities and supported versions in one sessionless answer.
+export function mcpDiscoverResult() {
+  return {
+    resultType: 'complete',
+    supportedVersions: [...MCP_SUPPORTED_PROTOCOL_VERSIONS],
+    capabilities: MCP_SERVER_CAPABILITIES,
+    _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'pg1-threat-intel', version: pg1Version() } },
+    instructions: MCP_DISCOVER_INSTRUCTIONS,
+    ttlMs: 3600000,
+    cacheScope: 'public'
+  };
+}
+
 // A JSON-RPC batch: each message through the handler with a capturing
 // response; notifications give nothing back; an empty batch, or one with
 // nothing to answer, is answered as JSON-RPC says (an error / 202).
@@ -4383,6 +4483,14 @@ export default async function handler(req, res) {
     recordMcpRequestTelemetry(req, method, 'ok');
     return res.status(202).end();
   }
+  // MCP 2026-07-28 (modern) requests carry their version in _meta; check
+  // the mirrored headers, then tag every answer the modern way.
+  const modern = modernMcpRequest(req.headers || {}, method, params);
+  if (modern && modern.error) {
+    recordMcpRequestTelemetry(req, method, 'client_error');
+    return res.status(modern.status).json({ jsonrpc: '2.0', error: { ...modern.error, data: { ...(modern.error.data || {}), request_id: pg1RequestId } }, id: requestId });
+  }
+  if (modern) modernizeResponse(res, method);
   // Set for every tools/call (fixtures included); recorded in the finally
   // below, after the response has been written.
   let callTelemetry = null;
@@ -4396,9 +4504,16 @@ export default async function handler(req, res) {
       recordTelemetry({ eventType: 'initialize', endpoint: '/api/mcp', status: 'ok', clientName: clientInfo.name, clientVersion: clientInfo.version, callerHash: requestCallerHash(req), countryCode: requestCountry(req), callerKind: callerKindOf(req) });
       return res.status(200).json({
         jsonrpc: '2.0',
-        result: { protocolVersion: ['2025-06-18', '2025-03-26', '2024-11-05'].includes(params?.protocolVersion) ? params.protocolVersion : '2025-06-18', capabilities: MCP_SERVER_CAPABILITIES, serverInfo: { name: 'pg1-threat-intel', version: pg1Version() } },
+        result: { protocolVersion: MCP_LEGACY_PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : MCP_LEGACY_PROTOCOL_VERSIONS[0], capabilities: MCP_SERVER_CAPABILITIES, serverInfo: { name: 'pg1-threat-intel', version: pg1Version() } },
         id: requestId
       });
+    }
+
+    // server/discover: what PG1 is and which versions it speaks, before any
+    // initialize. Answered for every caller, no key needed.
+    if (method === 'server/discover') {
+      recordMcpRequestTelemetry(req, method, 'ok');
+      return res.status(200).json({ jsonrpc: '2.0', result: mcpDiscoverResult(), id: requestId });
     }
 
     // ping (basic utility): an empty result.
