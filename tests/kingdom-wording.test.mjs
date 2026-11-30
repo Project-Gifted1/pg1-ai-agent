@@ -75,16 +75,18 @@ test('the quality menu: the phone label is short and whole', async () => {
   assert.ok(look.CINEMATIC_PHONE_LABEL.length <= 18);
 });
 
-test('the drones: a light, non-metal, self-lit body; unlit nav lights and strobe; underglow at night', async () => {
+test('the drones (as the reel): a graphite, barely metal, self-lit shell; small unlit red and white nav lights and strobe; no underglow', async () => {
   const a = await import('../public/kingdom/kingdom-actors.js');
   const lum = (hex) => (0.2126 * ((hex >> 16) & 255) + 0.7152 * ((hex >> 8) & 255) + 0.0722 * (hex & 255)) / 255;
-  assert.ok(lum(a.ENEMY_BODY) >= 0.5 && lum(a.PG1_BODY) >= 0.9);
+  // Graphite, never white: a white body read as a pale disc or umbrella from above at night.
+  for (const body of [a.ENEMY_BODY, a.PG1_BODY]) assert.ok(lum(body) > 0.15 && lum(body) < 0.35, `body #${body.toString(16)}`);
   assert.ok(a.DRONE_LOOK.metalness <= 0.3, 'no metal: a metal body is black with no environment map');
   assert.ok(a.DRONE_LOOK.selfLight > 0);
   assert.equal(a.DRONE_LOOK.navRed >> 16, 0xff);
-  assert.equal((a.DRONE_LOOK.navGreen >> 8) & 255, 0xff);
+  assert.ok(lum(a.DRONE_LOOK.navWhite) > 0.9, 'the second nav light is white');
   assert.equal(a.DRONE_LOOK.strobe, 0xffffff);
-  assert.ok(a.DRONE_LOOK.glowNight > 0 && a.DRONE_LOOK.glowNight <= 0.3, 'faint');
+  assert.ok(Math.abs(a.DRONE_LOOK.lampScale - 0.3) < 1e-9, 'lamps about 0.3 of the old lamp balls');
+  assert.equal(a.DRONE_LOOK.glowNight, undefined, 'no underglow');
   // The strobe flashes briefly, about once a second.
   let on = 0; for (let i = 0; i < 1000; i++) if (a.strobeOn(i / 100, 0.3)) on++;
   assert.ok(on > 50 && on < 200, `${on} of 1000 samples lit`);

@@ -148,7 +148,8 @@ export function createWeatherFx(THREE, scene, world, settings) {
           const o = i * 6; rainPos[o] = x; rainPos[o + 1] = y; rainPos[o + 2] = z; rainPos[o + 3] = x - sx; rainPos[o + 4] = y + len; rainPos[o + 5] = z - sz;
         }
         rainGeo.attributes.position.needsUpdate = true;
-        rainMat.opacity = Math.min(0.55, 0.15 + state.rain * 0.45);
+        // Fine, faint streaks (the reel's rain reads as specks, never a curtain).
+        rainMat.opacity = Math.min(0.32, 0.08 + state.rain * 0.26);
       }
       // Snow.
       snow.visible = state.snow > 0.01;

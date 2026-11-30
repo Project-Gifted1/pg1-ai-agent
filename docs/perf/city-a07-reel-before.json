@@ -1,0 +1,265 @@
+{
+  "profile": {
+    "width": 360,
+    "height": 800,
+    "deviceScaleFactor": 2,
+    "memory": 4,
+    "userAgent": "Mozilla/5.0 (Linux; Android 15; SM-A075F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+  },
+  "renderer": "SwiftShader (CPU): milliseconds compare costs; draw calls and triangles are exact",
+  "frames": 10,
+  "rows": [
+    {
+      "condition": "night-rain",
+      "tier": "legacy",
+      "label": "Low",
+      "calls": 133,
+      "triangles": 129915,
+      "pixelRatio": 1,
+      "renderScale": 1,
+      "look": {
+        "grade": false,
+        "sharpen": false,
+        "moon": true,
+        "glow": true,
+        "hdri": false,
+        "wet": false,
+        "facade": false
+      },
+      "fogAt400": 0,
+      "msPerFrame": 61,
+      "errors": 0
+    },
+    {
+      "condition": "night-rain",
+      "tier": "phone",
+      "label": "Medium",
+      "calls": 144,
+      "triangles": 238043,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": false
+      },
+      "fogAt400": 0,
+      "msPerFrame": 236,
+      "errors": 0
+    },
+    {
+      "condition": "night-rain",
+      "tier": "balanced",
+      "label": "High",
+      "calls": 631,
+      "triangles": 3514370,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": true
+      },
+      "fogAt400": 0,
+      "msPerFrame": 987,
+      "errors": 0
+    },
+    {
+      "condition": "night-rain",
+      "tier": "cinematic",
+      "label": "Cinematic",
+      "calls": 306,
+      "triangles": 1140792,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": true
+      },
+      "fogAt400": 0,
+      "msPerFrame": 914,
+      "errors": 0
+    },
+    {
+      "condition": "night-clear",
+      "tier": "legacy",
+      "label": "Low",
+      "calls": 129,
+      "triangles": 124259,
+      "pixelRatio": 1,
+      "renderScale": 1,
+      "look": {
+        "grade": false,
+        "sharpen": false,
+        "moon": true,
+        "glow": true,
+        "hdri": false,
+        "wet": false,
+        "facade": false
+      },
+      "fogAt400": 0,
+      "msPerFrame": 75,
+      "errors": 0
+    },
+    {
+      "condition": "night-clear",
+      "tier": "phone",
+      "label": "Medium",
+      "calls": 138,
+      "triangles": 230239,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": false
+      },
+      "fogAt400": 0,
+      "msPerFrame": 240,
+      "errors": 0
+    },
+    {
+      "condition": "night-clear",
+      "tier": "balanced",
+      "label": "High",
+      "calls": 624,
+      "triangles": 3433192,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": true
+      },
+      "fogAt400": 0,
+      "msPerFrame": 950,
+      "errors": 0
+    },
+    {
+      "condition": "night-clear",
+      "tier": "cinematic",
+      "label": "Cinematic",
+      "calls": 300,
+      "triangles": 1113462,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": true
+      },
+      "fogAt400": 0,
+      "msPerFrame": 855,
+      "errors": 0
+    },
+    {
+      "condition": "day-clear",
+      "tier": "legacy",
+      "label": "Low",
+      "calls": 125,
+      "triangles": 123596,
+      "pixelRatio": 1,
+      "renderScale": 1,
+      "look": {
+        "grade": false,
+        "sharpen": false,
+        "moon": true,
+        "glow": true,
+        "hdri": false,
+        "wet": false,
+        "facade": false
+      },
+      "fogAt400": 0,
+      "msPerFrame": 64,
+      "errors": 0
+    },
+    {
+      "condition": "day-clear",
+      "tier": "phone",
+      "label": "Medium",
+      "calls": 134,
+      "triangles": 229540,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": false
+      },
+      "fogAt400": 0,
+      "msPerFrame": 172,
+      "errors": 0
+    },
+    {
+      "condition": "day-clear",
+      "tier": "balanced",
+      "label": "High",
+      "calls": 615,
+      "triangles": 3423410,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": true
+      },
+      "fogAt400": 0,
+      "msPerFrame": 918,
+      "errors": 0
+    },
+    {
+      "condition": "day-clear",
+      "tier": "cinematic",
+      "label": "Cinematic",
+      "calls": 294,
+      "triangles": 1108071,
+      "pixelRatio": 2,
+      "renderScale": 1,
+      "look": {
+        "grade": true,
+        "sharpen": true,
+        "moon": true,
+        "glow": true,
+        "hdri": true,
+        "wet": true,
+        "facade": true
+      },
+      "fogAt400": 0,
+      "msPerFrame": 637,
+      "errors": 0
+    }
+  ]
+}
