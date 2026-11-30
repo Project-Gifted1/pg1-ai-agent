@@ -264,3 +264,19 @@ test('interface fee (PAY_PORTION): reported, and checked against max_fee_bips', 
   assert.deepEqual(codes(over), ['SWAP_FEE_ABOVE_LIMIT']);
   assert.equal(over.verdict, 'review');
 });
+
+test('the ClawHub skill (skills/pg1-swap-check): valid frontmatter, only real intent fields, never "safe"', async () => {
+  const { readFileSync } = await import('node:fs');
+  const md = readFileSync(new URL('../skills/pg1-swap-check/SKILL.md', import.meta.url), 'utf8');
+  const fm = md.match(/^---\n([\s\S]*?)\n---\n/);
+  assert.ok(fm, 'frontmatter');
+  assert.match(fm[1], /^name: pg1-swap-check$/m);
+  assert.match(fm[1], /^description: .{20,300}$/m);
+  assert.doesNotMatch(md, /\bsafe\b/i);
+  const mcp = await import('../api/mcp.mjs');
+  const allowed = Object.keys(mcp.SWAP_INTENT_DEF.inputSchema.properties.intent.properties);
+  const named = [...md.matchAll(/^\| `([a-z_]+)`(?:, `([a-z_]+)`)? \|/gm)].flatMap((m) => [m[1], m[2]]).filter(Boolean);
+  assert.ok(named.length >= 8);
+  for (const f of named) assert.ok(allowed.includes(f), `${f} is not an intent field`);
+  for (const code of md.match(/SWAP_[A-Z_]+/g)) assert.ok(SWAP_INTENT_CODES.includes(code), code);
+});
