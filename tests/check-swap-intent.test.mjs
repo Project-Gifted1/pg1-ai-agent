@@ -205,3 +205,62 @@ test('rate limit: its own 60 calls an hour per caller', async () => {
   await mcp.runReadOnlyTool('check_swap_intent', args, { identifier: 'other-caller' });
   mcp.resetSwapIntentRateLimit();
 });
+
+// ---- Aerodrome, Permit2 permits and interface fees ----
+const FACTORY = '0x' + 'd5'.repeat(20);
+function aero(selector, { amountIn = 10n ** 17n, minOut = 185000000n, routes = [[WETH, USDC, false]], to = OWNER, deadline = DEADLINE, ethIn = false } = {}) {
+  const enc = Buffer.concat([word(routes.length), ...routes.map(([f, t2, st]) => Buffer.concat([addrWord(f), addrWord(t2), word(st ? 1 : 0), addrWord(FACTORY)]))]);
+  const head = ethIn ? [word(minOut), word(128), addrWord(to), word(deadline)] : [word(amountIn), word(minOut), word(160), addrWord(to), word(deadline)];
+  return Buffer.concat([hexToBuf(selector), ...head, enc]);
+}
+const permitInput = (token, spender, amount = (1n << 160n) - 1n) => Buffer.concat([addrWord(token), word(amount), word(DEADLINE + 86400), word(0), addrWord(spender), word(DEADLINE), word(224), dynBytes(Buffer.alloc(65, 1))]);
+const payPortion = (token, recipient, bips) => Buffer.concat([addrWord(token), addrWord(recipient), word(bips)]);
+const AERO_INTENT = { chain_id: 8453, recipient: OWNER, min_amount_out: '185000000', router: ROUTER, token_in: WETH, token_out: USDC, amount_in: '100000000000000000', as_of: AS_OF };
+
+test('Aerodrome swapExactTokensForTokens: decoded and checked like a Universal Router swap', () => {
+  const ok = run(tx({ data: aero('cac88ea9') }), AERO_INTENT);
+  assert.equal(ok.verdict, 'matches_intent', JSON.stringify(ok.findings));
+  assert.equal(ok.call.function, 'swapExactTokensForTokens');
+  assert.equal(ok.deliveries[0].recipient, OWNER);
+  assert.deepEqual(codes(run(tx({ data: aero('cac88ea9', { to: LOOKALIKE }) }), AERO_INTENT)).sort(), ['SWAP_MIN_OUT_BELOW_FLOOR', 'SWAP_RECIPIENT_MISMATCH']);
+  assert.deepEqual(codes(run(tx({ data: aero('cac88ea9', { minOut: 184999999n }) }), AERO_INTENT)), ['SWAP_MIN_OUT_BELOW_FLOOR']);
+  assert.deepEqual(codes(run(tx({ data: aero('cac88ea9', { deadline: DEADLINE - 600 }) }), AERO_INTENT)), ['SWAP_DEADLINE_PASSED']);
+  assert.deepEqual(codes(run(tx({ data: aero('88cd821e') }), AERO_INTENT)), []);
+});
+
+test('Aerodrome multi-hop: tokens follow the routes; a broken route chain is invalid input', () => {
+  const MID = '0x' + 'e6'.repeat(20);
+  const r = run(tx({ data: aero('cac88ea9', { routes: [[WETH, MID, false], [MID, USDC, true]] }) }), AERO_INTENT);
+  assert.equal(r.verdict, 'matches_intent');
+  assert.throws(() => run(tx({ data: aero('cac88ea9', { routes: [[WETH, MID, false], [WETH, USDC, true]] }) }), AERO_INTENT), (e) => e.code === 'invalid_input');
+});
+
+test('Aerodrome native in and out: amount in is the value; native out counts toward a WETH floor', () => {
+  const ethIn = run(tx({ value: 10n ** 17n, data: aero('903638a4', { ethIn: true }) }), { ...AERO_INTENT, native_value: '100000000000000000' });
+  assert.equal(ethIn.verdict, 'matches_intent', JSON.stringify(ethIn.findings));
+  const ethOut = run(tx({ data: aero('c6b7f1b6', { routes: [[USDC, WETH, false]], minOut: 5n * 10n ** 16n }) }), { chain_id: 8453, recipient: OWNER, min_amount_out: '50000000000000000', token_in: USDC, token_out: WETH, as_of: AS_OF });
+  assert.equal(ethOut.verdict, 'matches_intent', JSON.stringify(ethOut.findings));
+  assert.equal(ethOut.deliveries[0].token, 'native');
+  assert.equal(run(tx({ data: aero('cac88ea9') }), { ...AERO_INTENT, payer_is_user: true }).intent_checks.find((c) => c.check === 'payer_is_user').result, 'not_evaluated');
+});
+
+test('Permit2 permit: the router must be the spender, and the token the input token', () => {
+  const ok = run(tx({ data: execute([0x0a, 0x00], [permitInput(WETH, ROUTER), v3Input()]) }));
+  assert.equal(ok.verdict, 'matches_intent', JSON.stringify(ok.findings));
+  assert.equal(ok.permits[0].spender, ROUTER);
+  assert.deepEqual(codes(run(tx({ data: execute([0x0a, 0x00], [permitInput(WETH, LOOKALIKE), v3Input()]) }))), ['SWAP_PERMIT_SPENDER_NOT_ROUTER']);
+  assert.deepEqual(codes(run(tx({ data: execute([0x0a, 0x00], [permitInput(USDC, ROUTER), v3Input()]) }))), ['SWAP_TOKEN_MISMATCH']);
+});
+
+test('interface fee (PAY_PORTION): reported, and checked against max_fee_bips', () => {
+  const FEE_TO = '0x' + 'f7'.repeat(20);
+  const data = execute([0x00, 0x06, 0x04], [v3Input({ recipient: ADDRESS_THIS }), payPortion(USDC, FEE_TO, 25), sweepInput(USDC, OWNER, 185000000n)]);
+  const noLimit = run(tx({ data }));
+  assert.equal(noLimit.verdict, 'matches_intent', JSON.stringify(noLimit.findings));
+  assert.deepEqual(noLimit.fees, [{ command: 1, token: USDC, recipient: FEE_TO, bips: 25 }]);
+  assert.equal(noLimit.intent_checks.find((c) => c.check === 'fee_bips').result, 'not_evaluated');
+  assert.equal(run(tx({ data }), { ...INTENT, max_fee_bips: 25 }).verdict, 'matches_intent');
+  const over = run(tx({ data }), { ...INTENT, max_fee_bips: 10 });
+  assert.deepEqual(codes(over), ['SWAP_FEE_ABOVE_LIMIT']);
+  assert.equal(over.verdict, 'review');
+});
