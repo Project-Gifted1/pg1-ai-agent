@@ -305,9 +305,57 @@ test('recorded replies: cut off, then unparseable: fails with the reason, the ra
   assert.equal(r.status, 'failed');
   assert.deepEqual(r.stages.build.attempts.map((t) => t.outcome), ['truncated', 'no_json']);
   assert.equal(r.stages.build.failure, 'no_json');
-  assert.match(r.error, /^build: the reply held no JSON object \(it began: "I would make the error message/);
+  assert.match(r.error, /^build: the reply held no edit blocks and no JSON object \(it began: "I would make the error message/);
   assert.match(r.build_reply.text, /^I would make the error message/);
   assert.equal(r.stages.build.paid_build, 'off');
   assert.equal(x.calls.filter((c) => c.host === 'api.anthropic.com').length, 0);
   assert.match(labNextStep({ status: r.status, error: r.error, result: r }), /PG1_LAB_PAID_BUILD=on/);
+});
+
+test('block replies: code goes in unescaped (quotes, backticks, newlines), several edits, a new file; an unclosed block is truncated', () => {
+  const reply = [
+    'SUMMARY: clearer invalid_request message',
+    'TESTS: tests/invalid-request.test.mjs',
+    'FILE: api/mcp.mjs',
+    '<<<<<<< SEARCH',
+    "if (typeof method !== 'string' || !method) {",
+    '=======',
+    "if (typeof method !== 'string' || method.trim() === '') { // \"quoted\" `tpl`",
+    '>>>>>>> REPLACE',
+    'FILE: api/mcp.mjs',
+    '<<<<<<< SEARCH',
+    "const a = 'x';",
+    '=======',
+    "const a = 'y';",
+    '>>>>>>> REPLACE',
+    'NEW FILE: tests/invalid-request.test.mjs',
+    '<<<<<<< CONTENT',
+    "import { test } from 'node:test';",
+    "test('x', () => {});",
+    '>>>>>>> END'
+  ].join('\n');
+  const r = parseBuildReply(reply);
+  assert.equal(r.ok, true);
+  assert.equal(r.plan.summary, 'clearer invalid_request message');
+  assert.equal(r.plan.edits.length, 2);
+  assert.equal(r.plan.edits[0].path, 'api/mcp.mjs');
+  assert.match(r.plan.edits[0].replace, /"quoted" `tpl`/);
+  assert.equal(r.plan.new_files[0].path, 'tests/invalid-request.test.mjs');
+  assert.match(r.plan.new_files[0].content, /^import \{ test \}/);
+  const cut = parseBuildReply(reply.slice(0, reply.indexOf('>>>>>>> END')));
+  assert.equal(cut.ok, false);
+  assert.equal(cut.failure.code, 'truncated');
+  // The JSON format still works.
+  assert.equal(parseBuildReply('{"summary":"s","edits":[{"path":"api/a.mjs","search":"a","replace":"b"}],"tests":"t"}').ok, true);
+});
+
+test('the reply that failed lab cfded209 (JSON with missing quotes) is still no_json; the build prompt now asks for blocks, not JSON', async () => {
+  const bad = '{"summary:Improve error messages,edits:[{path:api/mcp.mjs,search:if (x) {,replace:if (y) {"}]}';
+  assert.equal(parseBuildReply(bad).failure.code, 'no_json');
+  const { CODE_BUILD_SYSTEM, BUILD_FORMAT_AGAIN } = await import('../lib/lab/runner.mjs');
+  for (const s of [CODE_BUILD_SYSTEM, BUILD_FORMAT_AGAIN]) {
+    assert.match(s, /<<<<<<< SEARCH/);
+    assert.match(s, />>>>>>> REPLACE/);
+    assert.match(s, /No JSON|no JSON/);
+  }
 });
