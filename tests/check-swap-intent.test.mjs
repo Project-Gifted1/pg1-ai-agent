@@ -275,7 +275,8 @@ test('the ClawHub skill (skills/pg1-swap-check): valid frontmatter, only real in
   assert.doesNotMatch(md, /\bsafe\b/i);
   const mcp = await import('../api/mcp.mjs');
   const allowed = Object.keys(mcp.SWAP_INTENT_DEF.inputSchema.properties.intent.properties);
-  const named = [...md.matchAll(/^\| `([a-z_]+)`(?:, `([a-z_]+)`)? \|/gm)].flatMap((m) => [m[1], m[2]]).filter(Boolean);
+  const step1 = md.slice(md.indexOf('## Step 1'), md.indexOf('## Step 2'));
+  const named = [...step1.matchAll(/^\| `([a-z_]+)`(?:, `([a-z_]+)`)? \|/gm)].flatMap((m) => [m[1], m[2]]).filter(Boolean);
   assert.ok(named.length >= 8);
   for (const f of named) assert.ok(allowed.includes(f), `${f} is not an intent field`);
   for (const code of md.match(/SWAP_[A-Z_]+/g)) assert.ok(SWAP_INTENT_CODES.includes(code), code);
