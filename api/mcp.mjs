@@ -3,6 +3,12 @@
  * Endpoint: /api/mcp
  * Protocol: Model Context Protocol (MCP) over Streamable HTTP
  * Monetization: x402 (Base chain micropayments) & Gumroad license keys
+ * Version: 1.25.0 — ADD: new free tool check_swap_intent (lib/swapIntent.mjs):
+ *   an unsigned EIP-1559 swap (Universal Router execute) decoded from its raw
+ *   bytes and checked against the owner's intent (recipient, minimum out,
+ *   router, tokens, amount, fee tier, payer, deadline) before it is signed.
+ *   Deterministic, no network, never stored. Always free (60/hour per caller).
+ *
  * Version: 1.24.0 — check_package flags a known vulnerability of severity
  *   HIGH or CRITICAL (PACKAGE_KNOWN_VULNERABILITIES_HIGH; CVSS v3.x/v4.0 base
  *   scores, lib/cvss.mjs) and adds highest_severity, vulnerability_count,
@@ -188,6 +194,7 @@ import { checkPackage, normalizePackageInput, buildPackageResult, packageCheckFa
 import { PREFLIGHT_DEF, PREFLIGHT_TOOL, runPreflight } from '../lib/preflight.mjs';
 import { checkX402Endpoint, checkAgentCard } from '../lib/agentChecks.mjs';
 import { checkAgentMessage, AGENT_MESSAGE_KINDS, AGENT_MESSAGE_MAX_BYTES } from '../lib/agentMessage.mjs';
+import { checkSwapIntent, SWAP_INTENT_TOOL, SWAP_INTENT_CODES, SWAP_INTENT_MAX_TX_HEX } from '../lib/swapIntent.mjs';
 import { checkRepoTrap, REPO_TRAP_TOOL, REPO_TRAP_CODES, REPO_TRAP_MAX_FILES, REPO_TRAP_MAX_PATH, REPO_TRAP_MAX_TEXT_BYTES, REPO_TRAP_MAX_TOTAL_TEXT_BYTES, REPO_TRAP_MAX_MAGIC_BYTES, REPO_TRAP_MAX_NAME } from '../lib/repoTrap.mjs';
 import { signResult, verifySignedResult, publicJwks, addJwksLink, MCP_SIGNATURE_META, pg1Version } from '../lib/signing.mjs';
 import { cachedCheck } from '../lib/resultCache.mjs';
@@ -406,6 +413,79 @@ export const REPO_TRAP_DEF = {
     required: ['verdict', 'risk', 'summary', 'files_checked', 'findings', 'advice']
   }
 };
+// check_swap_intent (1.25.0): lib/swapIntent.mjs.
+const SWAP_ADDRESS = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' };
+const SWAP_AMOUNT = { type: 'string', pattern: '^[0-9]{1,78}$' };
+export const SWAP_INTENT_DEF = {
+  name: SWAP_INTENT_TOOL,
+  description: 'PG1 Sovereign Threat Intelligence: checks an unsigned swap against the owner\'s instructions BEFORE it reaches the signer. Send the EIP-1559 transaction (type 0x02, unsigned or signed) as hex and the intent: chain_id, recipient (who must receive the output) and min_amount_out (the floor, in the output token\'s smallest units) are required; router (one permitted address or a list), token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer (to resolve output sent to msg.sender), as_of (the reference time for the deadline; now by default) and max_deadline_seconds are optional, and each one you give is checked. Optionally expected_sha256 of the transaction bytes. PG1 decodes the raw bytes itself (never trusts decoded fields sent alongside): the Universal Router\'s execute(bytes,bytes[],uint256) or execute(bytes,bytes[]) with V3_SWAP_EXACT_IN, V2_SWAP_EXACT_IN, SWEEP, UNWRAP_WETH and WRAP_ETH, following output held by the router (address(2)) to where it is swept or unwrapped. Any other function or command is reported as not evaluated, never guessed. Reason codes, high: SWAP_RECIPIENT_MISMATCH, SWAP_MIN_OUT_BELOW_FLOOR (with the shortfall), SWAP_ROUTER_NOT_PERMITTED, SWAP_CHAIN_MISMATCH, SWAP_TOKEN_MISMATCH, SWAP_AMOUNT_IN_MISMATCH, SWAP_NATIVE_VALUE_MISMATCH, SWAP_DEADLINE_PASSED, SWAP_TX_DIGEST_MISMATCH; medium: SWAP_FEE_TIER_MISMATCH, SWAP_PAYER_MISMATCH, SWAP_DEADLINE_TOO_FAR, SWAP_NO_DEADLINE; SWAP_INTENT_NOT_EVALUATED makes the status unknown. Returns verdict does_not_match, review, not_evaluated or matches_intent, one intent_checks row per field (match, mismatch or not_evaluated, with expected and actual), the decoded transaction and commands, and where each output goes. matches_intent means the transaction does what the intent asks; it does not judge the tokens, router, price or anything on chain, and is never "safe" or advice to sign. Deterministic, no network, no AI model; nothing is signed, sent or stored. Always free (60/hour per caller).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      transaction: { type: 'string', maxLength: SWAP_INTENT_MAX_TX_HEX + 2, description: 'The EIP-1559 transaction (type 0x02), unsigned or signed, as 0x hex.' },
+      expected_sha256: { type: 'string', pattern: '^(0x)?[0-9a-fA-F]{64}$', description: 'Optional: the SHA-256 you expect of the transaction bytes.' },
+      intent: {
+        type: 'object',
+        description: 'The owner\'s instructions. Every field given is checked; fields left out are reported as not_evaluated.',
+        properties: {
+          chain_id: { type: 'integer', minimum: 1, description: 'Required. The chain the swap must be on (Base is 8453).' },
+          recipient: { ...SWAP_ADDRESS, description: 'Required. The address that must receive the output.' },
+          min_amount_out: { ...SWAP_AMOUNT, description: 'Required. The least output the owner accepts, in the output token\'s smallest units (e.g. "185000000" for 185 USDC).' },
+          router: { oneOf: [SWAP_ADDRESS, { type: 'array', items: SWAP_ADDRESS, minItems: 1, maxItems: 20 }], description: 'The permitted router address, or a list.' },
+          token_in: { ...SWAP_ADDRESS, description: 'The token the swap must spend.' },
+          token_out: { ...SWAP_ADDRESS, description: 'The token the swap must buy (the floor is counted in it).' },
+          amount_in: { ...SWAP_AMOUNT, description: 'The exact input amount, in the input token\'s smallest units.' },
+          native_value: { ...SWAP_AMOUNT, description: 'The exact native coin value in wei the transaction may send (usually "0").' },
+          fee_tier: { type: 'integer', minimum: 0, maximum: 16777215, description: 'The V3 pool fee tier every hop must use (e.g. 500).' },
+          payer_is_user: { type: 'boolean', description: 'The payerIsUser flag every swap must have.' },
+          signer: { ...SWAP_ADDRESS, description: 'The signing address, to compare output the router sends to msg.sender.' },
+          as_of: { type: 'string', description: 'ISO 8601 reference time for the deadline check; now by default.' },
+          max_deadline_seconds: { type: 'integer', minimum: 1, description: 'The latest the deadline may be after as_of, in seconds.' }
+        },
+        required: ['chain_id', 'recipient', 'min_amount_out'],
+        additionalProperties: false
+      }
+    },
+    required: ['transaction', 'intent'],
+    additionalProperties: false
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      verdict: { type: 'string', enum: ['matches_intent', 'review', 'does_not_match', 'not_evaluated'] },
+      summary: { type: 'string' },
+      transaction: { type: 'object' },
+      call: { type: 'object' },
+      deliveries: { type: 'array', items: { type: 'object' } },
+      intent_checks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            check: { type: 'string' },
+            result: { type: 'string', enum: ['match', 'mismatch', 'not_evaluated'] },
+            expected: {},
+            actual: {}
+          },
+          required: ['check', 'result']
+        }
+      },
+      findings: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { code: { type: 'string', enum: [...SWAP_INTENT_CODES] }, severity: { type: 'string', enum: ['high', 'medium'] }, detail: { type: 'string' } },
+          required: ['code', 'severity', 'detail']
+        }
+      },
+      not_evaluated: { type: 'array', items: { type: 'string' } },
+      rules_version: { type: 'string' },
+      note: { type: 'string' },
+      ...RESPONSE_META_OUTPUT_PROPERTIES
+    },
+    required: ['verdict', 'summary', 'transaction', 'intent_checks', 'findings', 'not_evaluated']
+  }
+};
 const EDGE_TOOLS = [
   PREFLIGHT_DEF,
   {
@@ -420,6 +500,7 @@ const EDGE_TOOLS = [
   },
   AGENT_MESSAGE_DEF,
   REPO_TRAP_DEF,
+  SWAP_INTENT_DEF,
   {
     name: 'verify_result',
     description: 'PG1 Sovereign Threat Intelligence: verifies that a result really came from PG1, unchanged. Every PG1 tool result is signed (Ed25519) over its request hash, result, sources, timestamp and PG1 version; the signature is in result._meta["pg1/signature"] (MCP), the task\'s metadata["pg1.signature"] (A2A) or "signature" (REST). Give the result object and the signature block; optionally tool and arguments to check it answers that exact request. Public keys: https://pg1-ai-agent.vercel.app/.well-known/pg1-signing-key (JWKS); you can verify offline without this tool. Always free.',
@@ -3345,7 +3426,7 @@ export function resolveTestFixture(toolName, args) {
   return outcome;
 }
 
-const STRUCTURED_CONTENT_TOOLS = new Set(['check_wallet_sanctions', 'check_domain_age', 'check_hostname_reputation', 'check_wallet_age', 'check_ip_abuse', 'check_package', 'check_agent_message', 'check_repo_trap']);
+const STRUCTURED_CONTENT_TOOLS = new Set(['check_wallet_sanctions', 'check_domain_age', 'check_hostname_reputation', 'check_wallet_age', 'check_ip_abuse', 'check_package', 'check_agent_message', 'check_repo_trap', 'check_swap_intent']);
 
 function sendMcpFixtureResponse(res, toolName, outcome, requestId, pg1RequestId) {
   if (outcome.type === 'service_unavailable') {
@@ -3830,6 +3911,7 @@ export const READ_ONLY_TOOL_RUNNERS = Object.freeze({
   check_agent_card: (args, ctx) => edgeCheck('check_agent_card', args, ctx),
   check_agent_message: (args, ctx) => handleCheckAgentMessage(args, ctx),
   check_repo_trap: (args, ctx) => handleCheckRepoTrap(args, ctx),
+  check_swap_intent: (args, ctx) => handleCheckSwapIntent(args, ctx),
   verify_result: (args) => handleVerifyResult(args)
 });
 
@@ -3940,6 +4022,26 @@ export function resetRepoTrapRateLimit() { repoTrapRateLimitState.clear(); }
 export async function handleCheckRepoTrap(args, ctx = {}, deps = {}) {
   const { meterDeps, ...checkDeps } = deps;
   return runMeteredCheck('check_repo_trap', repoTrapRateLimitState, REPO_TRAP_RATE_LIMIT_MAX, ctx, () => checkRepoTrap(args, checkDeps), { meterDeps });
+}
+// check_swap_intent (1.25.0): always free, its own 60/hour counter per
+// caller. Pure (no network); never cached or stored.
+const swapIntentLimits = new Map();
+export function resetSwapIntentRateLimit() { swapIntentLimits.clear(); }
+function swapIntentRateLimited(identifier, licensed) {
+  if (licensed || !identifier || identifier === 'unknown') return false;
+  const now = Date.now();
+  const e = swapIntentLimits.get(identifier);
+  if (!e || e.start + RATE_LIMIT_WINDOW_MS < now) {
+    if (swapIntentLimits.size > 20000) swapIntentLimits.clear(); // bounded memory per instance
+    swapIntentLimits.set(identifier, { start: now, n: 1 });
+    return false;
+  }
+  e.n++;
+  return e.n > 60;
+}
+export async function handleCheckSwapIntent(args, ctx = {}, deps = {}) {
+  if (swapIntentRateLimited(ctx.identifier, ctx.licensed)) throw Object.assign(new Error(`${SWAP_INTENT_TOOL} is limited to 60 calls/hour per caller. Retry later.`), { mcpToolError: true, code: 'rate_limited', retryAfter: 600 });
+  return checkSwapIntent(args, deps);
 }
 function handleVerifyResult(args) {
   const out = verifySignedResult({ result: args && args.result, signature: args && args.signature, jwks: publicJwks(), tool: args && typeof args.tool === 'string' ? args.tool : null, args: args && args.arguments });
@@ -4060,6 +4162,7 @@ export const TOOL_SOURCE_LABELS = {
   check_agent_card: 'agent card',
   check_agent_message: 'PG1 message rules',
   check_repo_trap: 'PG1 repo rules',
+  check_swap_intent: 'PG1 transaction decoder',
   verify_result: 'PG1 signing keys'
 };
 

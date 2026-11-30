@@ -153,6 +153,7 @@ const SKILL_SOURCE_LABELS = {
   check_agent_card: 'agent card',
   check_agent_message: 'PG1 message rules',
   check_repo_trap: 'PG1 repo rules',
+  check_swap_intent: 'PG1 transaction decoder',
   verify_result: 'PG1 signing keys',
   hosting_advisor: 'PG1 hosting dataset'
 };
@@ -160,7 +161,7 @@ const SKILL_SOURCE_LABELS = {
 // 60 s: an accepted A2A job runs in the background (waitUntil) after the reply.
 export const config = { maxDuration: 60 };
 
-export const A2A_FREE_SKILL_NAMES = Object.freeze(['check_wallet_sanctions', 'check_domain_age', 'check_hostname_reputation', 'check_wallet_age', 'get_usage_status', 'check_ip_abuse', 'check_package', 'check_x402_endpoint', 'check_agent_card', 'check_agent_message', 'check_repo_trap', 'verify_result']);
+export const A2A_FREE_SKILL_NAMES = Object.freeze(['check_wallet_sanctions', 'check_domain_age', 'check_hostname_reputation', 'check_wallet_age', 'get_usage_status', 'check_ip_abuse', 'check_package', 'check_x402_endpoint', 'check_agent_card', 'check_agent_message', 'check_repo_trap', 'check_swap_intent', 'verify_result']);
 export const A2A_PAID_SKILL_NAMES = Object.freeze(['preflight_check', 'hosting_advisor', 'get_cve_details', 'get_cve_batch', 'get_cve_by_product', 'get_threat_actor_profile']);
 const A2A_SKILL_NAMES = [...A2A_FREE_SKILL_NAMES, ...A2A_PAID_SKILL_NAMES];
 
@@ -239,6 +240,7 @@ async function runSkill(skill, args, identifier, licenseKey, req, meter = {}) {
       return runReadOnlyTool(skill, args, { identifier, licenseKey, metered: true, paid: meter.paid === true, meterOut: meter.out });
     case 'check_x402_endpoint':
     case 'check_agent_card':
+    case 'check_swap_intent':
     case 'verify_result':
       return runReadOnlyTool(skill, args, { identifier, licenseKey });
     default:
