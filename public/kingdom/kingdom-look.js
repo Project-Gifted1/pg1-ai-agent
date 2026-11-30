@@ -179,8 +179,10 @@ export function createEffectLadder({ budgetMs = 1000 / 30, window = 30, rungs = 
 // The Showcase grades (sandbox/showcase-look.js GRADES), without the grain
 // on a phone (grain costs a hash per pixel and reads as noise when upscaled).
 export const LIVE_GRADES = Object.freeze({
-  night: Object.freeze({ shadows: [0.0, 0.03, 0.055], highlights: [1.08, 0.98, 0.86], contrast: 1.12, saturation: 1.12, vignette: 0.32 }),
-  rain: Object.freeze({ shadows: [0.0, 0.035, 0.06], highlights: [1.1, 0.97, 0.85], contrast: 1.15, saturation: 1.08, vignette: 0.36 }),
+  // Night (the reel's grade): darker, with real contrast (blacks stay black,
+  // only a touch of blue lifted into them), a soft vignette.
+  night: Object.freeze({ shadows: [0.0, 0.006, 0.018], highlights: [1.06, 0.99, 0.9], contrast: 1.22, saturation: 1.1, vignette: 0.3 }),
+  rain: Object.freeze({ shadows: [0.0, 0.008, 0.022], highlights: [1.07, 0.98, 0.89], contrast: 1.22, saturation: 1.06, vignette: 0.32 }),
   dusk: Object.freeze({ shadows: [0.02, 0.02, 0.045], highlights: [1.1, 1.0, 0.86], contrast: 1.08, saturation: 1.08, vignette: 0.3 }),
   day: Object.freeze({ shadows: [0.0, 0.012, 0.03], highlights: [1.05, 1.01, 0.94], contrast: 1.08, saturation: 1.1, vignette: 0.24 })
 });
@@ -200,18 +202,31 @@ export function liveMood({ light = 1, dusk = 0, rain = 0, night = null } = {}) {
 // local contrast so edges sharpen and flat areas and noise do not). It reads
 // the lower-resolution frame and writes the full-resolution canvas, so the
 // sharpening happens after the upscale.
-export function finishShader() {
+//
+// film (a computer only, never a phone): a light film grain and slight
+// colour fringing towards the edges, as the reel's lens (city_cycles.py
+// Lensdist dispersion 0.012). No depth of field: it makes the city read as
+// a toy model.
+export const FILM = Object.freeze({ grain: 0.022, fringe: 0.0022 });
+export function finishShader({ film = false } = {}) {
   const g = LIVE_GRADES.night;
   return {
     name: 'PG1CityFinish',
+    defines: film ? { PG1_FILM: 1 } : {},
     uniforms: {
+      uTime: { value: 0 }, uGrain: { value: FILM.grain }, uFringe: { value: FILM.fringe },
       tDiffuse: { value: null }, uTexel: { value: [1 / 720, 1 / 1600] }, uSharp: { value: 0.0 }, uGrade: { value: 1.0 },
       uLift: { value: g.shadows.slice() }, uGain: { value: g.highlights.slice() }, uContrast: { value: g.contrast }, uSaturation: { value: g.saturation }, uVignette: { value: g.vignette }, uAspect: { value: 0.45 }
     },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uTexel; uniform float uSharp; uniform float uGrade; uniform vec3 uLift; uniform vec3 uGain; uniform float uContrast; uniform float uSaturation; uniform float uVignette; uniform float uAspect; varying vec2 vUv;
+    fragmentShader: `uniform float uTime; uniform float uGrain; uniform float uFringe; uniform sampler2D tDiffuse; uniform vec2 uTexel; uniform float uSharp; uniform float uGrade; uniform vec3 uLift; uniform vec3 uGain; uniform float uContrast; uniform float uSaturation; uniform float uVignette; uniform float uAspect; varying vec2 vUv;
       void main(){
         vec3 e = texture2D(tDiffuse, vUv).rgb;
+        #ifdef PG1_FILM
+        // Slight colour fringing, growing towards the edges (red out, blue in).
+        vec2 fd = (vUv - 0.5) * dot(vUv - 0.5, vUv - 0.5) * 4.0 * uFringe / 0.25;
+        e = vec3(texture2D(tDiffuse, vUv + fd).r, e.g, texture2D(tDiffuse, vUv - fd).b);
+        #endif
         vec3 x = e;
         if (uSharp > 0.0) {
           vec3 b = texture2D(tDiffuse, vUv + vec2(0.0, -uTexel.y)).rgb;
@@ -236,7 +251,136 @@ export function finishShader() {
           c *= 1.0 - uVignette * smoothstep(0.25, 0.85, length(q) * 1.35);
           x = mix(x, clamp(c, 0.0, 1.0), uGrade);
         }
+        #ifdef PG1_FILM
+        // Light film grain, stronger in the shadows, a new pattern each frame.
+        float gr = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 517.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        x = clamp(x + gr * uGrain * (1.0 - 0.6 * dot(x, vec3(0.2126, 0.7152, 0.0722))), 0.0, 1.0);
+        #endif
         gl_FragColor = vec4(x, 1.0);
       }`
   };
 }
+
+// --- the Cycles reel's look, live (the reel: scripts/blender/city_cycles.py
+// and pg1_buildings.py on cycles-reel/nov24-render) ---------------------------------------
+//
+// The same building looks the same in the reel and here: the reel builds
+// each skyline building from its record (kind, place, size, the facade seed
+// aSeed and style) with Python's random.Random seeded from those, so the
+// live City runs the same generator (MT19937, seeded as CPython seeds an
+// int) for the same choices: which glass towers get a setback, which towers
+// carry a crown LED band and in which colour.
+
+// CPython's random.Random(n) for an int n: MT19937 seeded by init_by_array
+// with the 32-bit words of |n|; random() takes 53 bits from two outputs.
+export function pyRandom(n) {
+  const mt = new Uint32Array(624); let mti = 625;
+  const init = (s) => { mt[0] = s >>> 0; for (mti = 1; mti < 624; mti++) { const p = mt[mti - 1] ^ (mt[mti - 1] >>> 30); mt[mti] = (Math.imul(p, 1812433253) + mti) >>> 0; } };
+  let v = Math.abs(Math.trunc(Number(n) || 0)); const key = [];
+  do { key.push(v % 4294967296 >>> 0); v = Math.floor(v / 4294967296); } while (v > 0);
+  init(19650218);
+  let i = 1; let j = 0;
+  for (let k = Math.max(624, key.length); k > 0; k--) {
+    const p = mt[i - 1] ^ (mt[i - 1] >>> 30);
+    mt[i] = ((mt[i] ^ Math.imul(p, 1664525)) + key[j] + j) >>> 0; i++; j++;
+    if (i >= 624) { mt[0] = mt[623]; i = 1; }
+    if (j >= key.length) j = 0;
+  }
+  for (let k = 623; k > 0; k--) {
+    const p = mt[i - 1] ^ (mt[i - 1] >>> 30);
+    mt[i] = ((mt[i] ^ Math.imul(p, 1566083941)) - i) >>> 0; i++;
+    if (i >= 624) { mt[0] = mt[623]; i = 1; }
+  }
+  mt[0] = 0x80000000;
+  const next = () => {
+    if (mti >= 624) {
+      for (let k = 0; k < 624; k++) {
+        const y = (mt[k] & 0x80000000) | (mt[(k + 1) % 624] & 0x7fffffff);
+        mt[k] = mt[(k + 397) % 624] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
+      }
+      mti = 0;
+    }
+    let y = mt[mti++];
+    y ^= y >>> 11; y = (y ^ ((y << 7) & 0x9d2c5680)) >>> 0; y = (y ^ ((y << 15) & 0xefc60000)) >>> 0; y ^= y >>> 18;
+    return y >>> 0;
+  };
+  return { random() { const a = next() >>> 5; const b = next() >>> 6; return (a * 67108864 + b) / 9007199254740992; }, next };
+}
+
+// A building record as the reel's export wrote it (scripts/city-export.mjs):
+// place to 2 decimals, the seed (aSeed, 0..996) and style as drawn.
+const fix2 = (v) => Number(Number(v).toFixed(2));
+export const REEL_STYLES = Object.freeze({ glass: 0, stone: 1, brick: 2, metal: 3, georgian: 4, podium: 5 });
+// pg1_buildings.build: a box glass or metal tower over 80 m takes one
+// slender setback on 30% (its top 16%, inset 7% each side). Every other
+// building rises straight: no stacked tiers.
+export const SETBACK = Object.freeze({ minH: 80, share: 0.3, topFrac: 0.16, inset: 0.07 });
+export function reelSetback({ kind = 'box', x, z, h, seed, style }) {
+  if (kind !== 'box' || !(h > SETBACK.minH) || !(style === REEL_STYLES.glass || style === REEL_STYLES.metal)) return false;
+  const rnd = pyRandom(Math.trunc(seed * 1000) + Math.trunc(fix2(x) * 7) + Math.trunc(fix2(z) * 13));
+  return rnd.random() < SETBACK.share;
+}
+// pg1_buildings._crown: one LED band 1.6 m under the top on 22% of towers
+// over 70 m (never a twisted one; glass and metal box towers keep plain
+// tops). The palette is the reel's; the colour comes from the seed.
+export const CROWN_PALETTE = Object.freeze([[0.85, 0.92, 1.0], [1.0, 0.55, 0.16], [0.1, 0.85, 0.8], [0.95, 0.25, 0.65], [1.0, 0.82, 0.55], [0.25, 0.5, 1.0], [0.85, 0.92, 1.0]]);
+export const CROWN = Object.freeze({ minH: 70, share: 0.22, below: 1.6, height: 0.45 });
+// 0 for none, else 1 + the palette index.
+export function reelCrown({ kind = 'box', x, z, h, seed, style }) {
+  const cr = pyRandom(Math.trunc(seed * 7919) + Math.trunc(fix2(x) * 3) + Math.trunc(fix2(z) * 5) + 17);
+  if (!(h >= CROWN.minH) || cr.random() > CROWN.share || kind === 'twist') return 0;
+  if (kind === 'box' && h > 55 && (style === REEL_STYLES.glass || style === REEL_STYLES.metal)) return 0;
+  return 1 + Math.min(CROWN_PALETTE.length - 1, Math.floor(hash3(seed, 613, 11) * CROWN_PALETTE.length));
+}
+
+// The facade shader's hash (exactly the same integer hash in GLSL, so the
+// tests can count lit windows here): lowbias32 of three whole numbers.
+export function pgHash(x) {
+  x >>>= 0; x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0; x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0; x ^= x >>> 16; return x >>> 0;
+}
+export function hash3(a, b, c) { return pgHash((a >>> 0) ^ pgHash((b >>> 0) ^ pgHash(c >>> 0))) / 4294967296; }
+export const HASH_GLSL = `uint pgH(uint x){ x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+float h3(float a, float b, float c){ return float(pgH(uint(max(a, 0.0)) ^ pgH(uint(max(b, 0.0)) ^ pgH(uint(max(c, 0.0)))))) / 4294967296.0; }`;
+
+// Night occupancy (city_cycles.py facade_material): each building 10 to 38%
+// of its windows lit; about 15% of buildings nearly dark; about 22% of
+// floors dark and about 14% of floors working late (2.4x); offices light in
+// runs along a floor (WINDOW_STYLE.run panes), homes window by window.
+export const OCCUPANCY = Object.freeze({ min: 0.1, span: 0.28, darkBuildings: 0.15, darkFloors: 0.22, litFloors: 0.14, dim: 0.15, busy: 2.4, shopBonus: 0.45 });
+// Per style (glass, stone, brick, metal, georgian, podium): the window cell
+// width (m), the window's share of the cell across and up, the run of an
+// office's lit panes, and the wall colour (linear). Storeys are 3.6 m.
+export const STOREY = 3.6;
+export const WINDOW_STYLE = Object.freeze({
+  cell: [1.5, 2.8, 2.4, 2.0, 2.2, 5.0],
+  u: [[0.04, 0.96], [0.22, 0.78], [0.2, 0.8], [0.08, 0.92], [0.25, 0.75], [0.05, 0.95]],
+  v: [[0.12, 0.9], [0.28, 0.8], [0.25, 0.78], [0.15, 0.88], [0.22, 0.82], [0.1, 0.85]],
+  run: [6, 1, 1, 4, 1, 3],
+  wall: [[0.035, 0.045, 0.06], [0.36, 0.33, 0.28], [0.26, 0.11, 0.07], [0.14, 0.15, 0.17], [0.24, 0.1, 0.06], [0.1, 0.1, 0.11]]
+});
+// The building's own night occupancy (0..1) and whether floor `fl` is
+// dark (0.15x), normal or busy (2.4x): the shader's same arithmetic.
+export function buildingOccupancy(seed) {
+  const occ = OCCUPANCY.min + OCCUPANCY.span * hash3(seed, 1, 101);
+  return hash3(seed, 2, 102) < OCCUPANCY.darkBuildings ? occ * OCCUPANCY.dim : occ;
+}
+export function floorFactor(seed, fl) {
+  const f = hash3(fl, seed, 103);
+  return f < OCCUPANCY.darkFloors ? OCCUPANCY.dim : f > 1 - OCCUPANCY.litFloors ? OCCUPANCY.busy : 1;
+}
+// Is the window in column `col` (whole cells along the wall, from 0) on
+// floor `fl` lit at night? (Not the ground-floor shops.)
+export function windowLitAtNight(seed, style, col, fl) {
+  const run = Math.floor(col / WINDOW_STYLE.run[style]);
+  return hash3(run, fl, seed) < buildingOccupancy(seed) * floorFactor(seed, fl);
+}
+// The share of a building's windows lit at night (cols x floors).
+export function litShare(seed, style, cols, floors) {
+  let lit = 0; let n = 0;
+  for (let fl = 0; fl < floors; fl++) for (let c = 0; c < cols; c++) { n++; if (windowLitAtNight(seed, style, c + 32768, fl)) lit++; }
+  return n ? lit / n : 0;
+}
+
+// The grade (city_cycles.py world and mist): the night sky from the horizon
+// to the zenith, and distance haze in the same blue (linear RGB).
+export const NIGHT_SKY = Object.freeze({ horizon: [0.035, 0.045, 0.085], zenith: [0.004, 0.01, 0.04] });

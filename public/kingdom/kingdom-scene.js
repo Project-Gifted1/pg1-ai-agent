@@ -41,7 +41,7 @@ import { createWeatherFx } from './kingdom-weather.js';
 import { mergeStatic, simplifyInstances, createLegacyWatch, STATIC_NAMES, PHONE_STATIC_INSTANCED } from './kingdom-legacy.js';
 import { createProbe, startTier, tierFromProbe, readProbeCache, writeProbeCache } from '../sandbox/tier-probe.js';
 import { createDebugOverlay } from '../sandbox/debug-overlay.js';
-import { lookFor, parseFx, applyFx, liveFog, fogFactorAt, FOG_CLEAR_M, minRenderScale, autoAllowed, createEffectLadder, liveMood, PHONE_MIN_SCALE } from './kingdom-look.js';
+import { lookFor, parseFx, applyFx, liveFog, fogFactorAt, FOG_CLEAR_M, minRenderScale, autoAllowed, createEffectLadder, liveMood, PHONE_MIN_SCALE, NIGHT_SKY } from './kingdom-look.js';
 
 // The hero look: golden hour, the sun low in the west behind the tower.
 export const DUSK_SUN = Object.freeze({ elevation: 0.035, azimuth: (262 * Math.PI) / 180 });
@@ -168,7 +168,7 @@ export function kingdomSettings(tier, { coarse = false, memory = 0 } = {}) {
     // The final pass (grade, sharpen) wherever the look asks for it. Medium
     // had no post-processing: it now draws into a 4x multisampled target
     // (the same smooth edges as the GPU's own multisampling) then the pass.
-    if (look.grade || look.sharpen) base.post = { ...(base.post || { aa: 'msaa', bloom: false, gtao: false, dof: false }), finish: { grade: look.grade, sharpen: look.sharpen } };
+    if (look.grade || look.sharpen) base.post = { ...(base.post || { aa: 'msaa', bloom: false, gtao: false, dof: false }), finish: { grade: look.grade, sharpen: look.sharpen, film: !coarse && tier !== 'legacy', brightBloom: true } };
     if (coarse && tier !== 'legacy') {
       // Never less than 0.8 of the screen's resolution (up to 2x): Medium
       // drew at 1.25x on a 2x screen (0.63), Cinematic as low as 0.75x
@@ -429,7 +429,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     if (pools && pools.isInstancedMesh) { const m4 = new THREE.Matrix4(); const p = new THREE.Vector3(); for (let i = 0; i < pools.count; i++) { pools.getMatrixAt(i, m4); p.setFromMatrixPosition(m4); lamps.push({ x: p.x, z: p.z }); } }
     const heads = scene.getObjectsByProperty('name', 'car-lights')[0] || null;
     const { createWetStreets } = await import('./kingdom-wet.js');
-    wetStreets = createWetStreets(THREE, scene, { lamps, heads, banks: [{ width: 4400, depth: RIVER.z - RIVER.half - 2 + 2200, z: (-2200 + RIVER.z - RIVER.half - 2) / 2 }, { width: 4400, depth: 2200 - (RIVER.z + RIVER.half + 2), z: (RIVER.z + RIVER.half + 2 + 2200) / 2 }] });
+    wetStreets = createWetStreets(THREE, scene, { lamps, heads, puddles: coarse ? 'cheap' : 'full', banks: [{ width: 4400, depth: RIVER.z - RIVER.half - 2 + 2200, z: (-2200 + RIVER.z - RIVER.half - 2) / 2 }, { width: 4400, depth: 2200 - (RIVER.z + RIVER.half + 2), z: (RIVER.z + RIVER.half + 2 + 2200) / 2 }] });
   }
   // Showcase: the hero car model (public/showcase/models/car.glb) in place of the box cars.
   if (offline) {
@@ -590,7 +590,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
 
   // The loop: paused while hidden; frame listeners (the recorder) after each frame.
   const frameFns = new Set();
-  const fogGrey = new THREE.Color();
+  const fogGrey = new THREE.Color(); const fogNight = new THREE.Color().setRGB(...NIGHT_SKY.horizon);
   let raf = 0; let last = 0; let running = true; let t0 = performance.now(); let threat = 'calm'; let storm = 0; let alarm = 0;
   const sunDir = new THREE.Vector3();
   let camLift = 0; let camInside = 0; let paused = false;
@@ -675,6 +675,8 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // Overcast and rain grey the haze and dim it a little: still daytime.
     scene.fog.color.setRGB(0.14 + 0.32 * light * (1 - 0.5 * dusk) + 0.08 * dusk, 0.19 + 0.36 * light * (1 - 0.5 * dusk) + 0.05 * dusk, 0.36 + 0.36 * light * (1 - 0.5 * dusk));
     { const g = (scene.fog.color.r + scene.fog.color.g + scene.fog.color.b) / 3; scene.fog.color.lerp(fogGrey.setRGB(g, g, g), storm * 0.6).multiplyScalar(1 - storm * (0.4 - 0.25 * light)); }
+    // Night: distance haze in the night sky's horizon blue (kingdom-look.js NIGHT_SKY, the reel's mist colour).
+    if (sky.night > 0) scene.fog.color.lerp(fogNight, sky.night);
     // The live fog follows the real weather, scaled and capped (kingdom-look.js
     // liveFog); with PG1_FOG_START the first 400 m stay clear. The Showcase keeps its own.
     scene.fog.density = settings.noFog ? 0 : offline ? (fogBase + storm * 0.0005 + look.fog * 0.0024) * fogScaleNow : liveFog({ fogBase, storm, fog: look.fog });
@@ -685,7 +687,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // The live grade follows the hour and the weather (night teal and orange).
     if (post && post.setMood && (Number(container.dataset.frames) || 0) % 30 === 0) { const mood = liveMood({ light, dusk, rain: look.rain, night: sky.night }); if (mood !== container.dataset.grade) { post.setMood(mood); container.dataset.grade = mood; } }
     // The night HDRI as the environment (loaded lazily, small) at night; the sky's by day.
-    if (nightEnv && !ladderOff.has('hdri')) { const night = sky.night > 0.5; if (night && scene.environment !== nightEnv) { scene.environment = nightEnv; scene.environmentIntensity = 0.35; } else if (!night && scene.environment === nightEnv) { scene.environment = envRT ? envRT.texture : null; scene.environmentIntensity = 0.9; } }
+    if (nightEnv && !ladderOff.has('hdri')) { const night = sky.night > 0.5; if (night && scene.environment !== nightEnv) { scene.environment = nightEnv; scene.environmentIntensity = 0.18; } else if (!night && scene.environment === nightEnv) { scene.environment = envRT ? envRT.texture : null; scene.environmentIntensity = 0.9; } }
     if (!lazyStarted && (Number(container.dataset.frames) || 0) > 20) { lazyStarted = true; loadLazy(); }
     if (now - envAt > 180000) { envAt = now; refreshEnv(); lastNight = Math.max(sky.night, dark * 0.6); if (post && post.setNight) post.setNight(lastNight); }
     actors.update(dt, t, camera, { storm: alarm });
@@ -921,6 +923,21 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // For the tests and the budget check: what the last frame cost.
     // The drones' look and whether the scene has an environment map (tests: drones lit on Low with none).
     droneLook() { return { environment: !!scene.environment, night: world.env ? world.env.night : null, crowds: actors.droneLook() }; },
+    glowBubbles() { return actors.glowBubbles(); },
+    // The skyline as drawn (tests): every facade instance's place, size, seed, style and crown band.
+    skyline() {
+      const out = []; const m4 = new THREE.Matrix4(); const p = new THREE.Vector3(); const q = new THREE.Quaternion(); const sc = new THREE.Vector3();
+      scene.traverse((o) => {
+        const k = /^skyline-(box|round|taper|twist|crown)$/.exec(o.name || ''); if (!k || !o.isInstancedMesh) return;
+        const a = o.geometry.attributes;
+        for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); m4.decompose(p, q, sc); out.push({ kind: k[1], x: p.x, y: p.y, z: p.z, w: sc.x, h: sc.y, d: sc.z, seed: a.aSeed.getX(i), style: a.aStyle.getX(i), crown: a.aCrown ? a.aCrown.getX(i) : 0 }); }
+      });
+      return out;
+    },
+    // The road paint (tests): the merged mesh's name, kind and triangles.
+    lanePaint() { const o = scene.getObjectByName('lane-markings'); return o ? { instanced: !!o.isInstancedMesh, triangles: (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3, material: o.material.type } : null; },
+    // The facade's night uniforms (tests): window emission and darkness.
+    windowUniforms() { const u = world.windows; return { night: u.uNight.value, dark: u.uDark.value, office: u.uOffice.value, home: u.uHome.value }; },
     stats() {
       let texBytes = 0; let maxTex = 0; const seen = new Set();
       let geoBytes = 0; const geos = new Set();

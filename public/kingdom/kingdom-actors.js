@@ -100,22 +100,27 @@ class Crowd {
 // A quadcopter: body, four arms, four spinning rotors, a camera pod and a
 // light (red on an attacker's drone, cyan on PG1's patrols).
 //
-// Readable on every tier (23 Nov, a Galaxy A07: drones drew as solid black
-// silhouettes): the body is a light, non-metal colour with a little light
-// of its own, so it never depends on an environment map (Low has none);
-// navigation lights (red on the left arm, green on the right, both in one
-// draw call) and a white strobe are unlit, so they show in any light; and a
-// faint underglow shows at night only (setNight).
-export const DRONE_LOOK = Object.freeze({ metalness: 0.12, roughness: 0.5, selfLight: 0.22, navRed: 0xff2a2a, navGreen: 0x2aff6a, strobe: 0xffffff, glowNight: 0.16 });
-export const ENEMY_BODY = 0x9aa1aa;
-export const PG1_BODY = 0xf5f7fa;
+// The reel's drones (city_cycles.py DRONE_SHELL): a graphite shell (a white
+// body read as a pale disc or umbrella from above at night), slightly glossy,
+// with a little light of its own so it never depends on an environment map
+// (Low has none); small lamps (0.3 of the old lamp balls) and navigation
+// lights, red on the left arm and white on the right (one draw call), and a
+// white strobe, all unlit so they show in any light. No see-through glow
+// bubble, underglow or trail: nothing reads as a pale disc.
+export const DRONE_LOOK = Object.freeze({ metalness: 0.1, roughness: 0.32, selfLight: 0.22, navRed: 0xff2a2a, navWhite: 0xf4f6fa, strobe: 0xffffff, lampScale: 0.3, lampBoost: 2.5 });
+export const GRAPHITE = 0x3c3f42;
+export const ENEMY_BODY = GRAPHITE;
+export const PG1_BODY = GRAPHITE;
+// An unlit lamp brighter than white (the glow pass takes it on the tiers with bloom).
+const lampColour = (THREE, c) => new THREE.Color(c).multiplyScalar(DRONE_LOOK.lampBoost);
+const LAMP = (r) => r * DRONE_LOOK.lampScale;
 export function strobeOn(t, phase = 0) { const k = (t * 0.9 + phase * 0.159) % 1; return k < 0.05 || (k > 0.12 && k < 0.17); }
-let navGeoQ = null; let strobeGeoQ = null; let underGeoQ = null; const underMats = [];
+let navGeoQ = null; let strobeGeoQ = null;
 function navGeo(THREE) {
   if (navGeoQ) return navGeoQ;
   const parts = [];
   // Left (port) red, right (starboard) green, at the front arm tips (+z is forward).
-  for (const [x, col] of [[0.78, DRONE_LOOK.navRed], [-0.78, DRONE_LOOK.navGreen]]) { const g = new THREE.SphereGeometry(0.12, 8, 6).toNonIndexed(); g.translate(x, 0.1, 0.78); const c = new THREE.Color(col); const n = g.attributes.position.count; const cols = new Float32Array(n * 3); for (let i = 0; i < n; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); parts.push(g); }
+  for (const [x, col] of [[0.78, DRONE_LOOK.navRed], [-0.78, DRONE_LOOK.navWhite]]) { const g = new THREE.SphereGeometry(LAMP(0.12), 8, 6).toNonIndexed(); g.translate(x, 0.1, 0.78); const c = lampColour(THREE, col); const n = g.attributes.position.count; const cols = new Float32Array(n * 3); for (let i = 0; i < n; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); parts.push(g); }
   const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
   const pos = new Float32Array(n * 3); const col = new Float32Array(n * 3); let o = 0;
   for (const g of parts) { pos.set(g.attributes.position.array, o * 3); col.set(g.attributes.color.array, o * 3); o += g.attributes.position.count; g.dispose(); }
@@ -123,37 +128,42 @@ function navGeo(THREE) {
   navGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); navGeoQ.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return navGeoQ;
 }
-// The drone's lights, all unlit: nav lights, the strobe, the underglow.
-function droneLights(THREE, light) {
-  const strobe = strobeGeoQ || (strobeGeoQ = LEAN ? new THREE.SphereGeometry(0.11, 4, 3) : new THREE.SphereGeometry(0.11, 8, 6));
-  const under = underGeoQ || (underGeoQ = (() => { const g = new THREE.CircleGeometry(1.15, 20); g.rotateX(-Math.PI / 2); return g; })());
-  const um = new THREE.MeshBasicMaterial({ color: light, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  um.name = 'drone-underglow';
-  underMats.push(um);
+// The drone's lights, all unlit: nav lights and the strobe.
+function droneLights(THREE) {
+  const strobe = strobeGeoQ || (strobeGeoQ = LEAN ? new THREE.SphereGeometry(LAMP(0.11), 4, 3) : new THREE.SphereGeometry(LAMP(0.11), 8, 6));
   return [
     { geo: navGeo(THREE), mat: new THREE.MeshBasicMaterial({ vertexColors: true }), offset: [0, 0, 0], swing: null, flat: true, nav: true },
-    { geo: strobe, mat: new THREE.MeshBasicMaterial({ color: DRONE_LOOK.strobe }), offset: [0, 0.22, -0.42], swing: 'strobe', flat: true, nav: true },
-    { geo: under, mat: um, offset: [0, -0.5, 0], swing: null, flat: true, nav: true }
+    { geo: strobe, mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, DRONE_LOOK.strobe) }), offset: [0, 0.22, -0.42], swing: 'strobe', flat: true, nav: true }
   ];
 }
 // A lit drone material: light colour, little metal, a little light of its own.
 const droneMat = (M, color) => M(color, { metalness: DRONE_LOOK.metalness, roughness: DRONE_LOOK.roughness, emissive: color, emissiveIntensity: DRONE_LOOK.selfLight });
-let glowGeo = null; let trailGeoQ = null; let LEAN = false; let LEAN_DRONES = false;
-const GLOW_GEO = (THREE) => glowGeo || (glowGeo = new THREE.IcosahedronGeometry(1.15, 1));
-const TRAIL_GEO = (THREE) => { if (!trailGeoQ) { trailGeoQ = new THREE.CylinderGeometry(0.06, 0.45, 9, 6, 1, true); trailGeoQ.rotateX(Math.PI / 2); trailGeoQ.translate(0, 0, -5); } return trailGeoQ; };
-// Both arms of a quad drone as one geometry (an X), with a rotor hub at each tip.
+const glowGeo = null; const trailGeoQ = null; let LEAN = false; let LEAN_DRONES = false;
+// Both arms of a quad drone as one geometry (an X); the rotor discs are drawn dark on their own (hubsX).
 let armsGeoQ = null;
 function armsX(THREE) {
   if (armsGeoQ) return armsGeoQ;
   const parts = [];
   for (const a of [Math.PI / 4, -Math.PI / 4]) { const b = new THREE.BoxGeometry(2.2, 0.08, 0.12); b.rotateY(a); parts.push(b.toNonIndexed()); }
-  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.42, 0.42, 0.04, 10); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
   const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
   const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
   for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
   armsGeoQ = new THREE.BufferGeometry();
   armsGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); armsGeoQ.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return armsGeoQ;
+}
+// The four spinning props of a lean drone, as faint dark discs (never a pale or gold one from above).
+let hubsGeoQ = null;
+function hubsX(THREE) {
+  if (hubsGeoQ) return hubsGeoQ;
+  const parts = [];
+  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.42, 0.42, 0.02, 10); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
+  const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
+  const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
+  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
+  hubsGeoQ = new THREE.BufferGeometry();
+  hubsGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); hubsGeoQ.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return hubsGeoQ;
 }
 // One geometry from several, each with its own colour and glow (per-vertex
 // "color" and "aGlow"), for the lean drone's single mesh.
@@ -186,38 +196,37 @@ function glowMaterial(THREE) {
 }
 // lean (a phone's Medium, settings.leanDrones, and Low): one mesh for the
 // body, the arms (an X), its light and the nav lights (red left, green
-// right), then the strobe and the underglow: three draw calls a crowd, as
+// right), then the strobe: two draw calls a crowd (the underglow is gone), as
 // before the lights were added.
 function quadParts(THREE, M, light, body = ENEMY_BODY, lean = LEAN || LEAN_DRONES, arms = body) {
   const bodyMat = droneMat(M, body);
   const parts = [
     { geo: new THREE.BoxGeometry(0.9, 0.28, 0.9), mat: bodyMat, offset: [0, 0, 0], swing: null, look: { body, metalness: DRONE_LOOK.metalness, selfLight: DRONE_LOOK.selfLight } },
     { geo: new THREE.BoxGeometry(0.42, 0.3, 0.42), mat: droneMat(M, 0x5c636d), offset: [0, -0.3, 0.1], swing: null },
-    { geo: new THREE.SphereGeometry(0.1, 8, 6), mat: new THREE.MeshBasicMaterial({ color: light }), offset: [0, -0.1, 0.5], swing: null, flat: true }
+    { geo: new THREE.SphereGeometry(LAMP(0.1), 8, 6), mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, light) }), offset: [0, -0.1, 0.5], swing: null, flat: true }
   ];
   if (lean) {
     // Legacy (LEAN): the lamps as 16-triangle spheres (the same points of light at a phone's distance; the night view stays under 150k triangles).
-    const sph = (r) => (LEAN ? new THREE.SphereGeometry(r, 4, 3) : new THREE.SphereGeometry(r, 8, 6));
+    const sph = (r) => (LEAN ? new THREE.SphereGeometry(LAMP(r), 4, 3) : new THREE.SphereGeometry(LAMP(r), 8, 6));
     const one = mergeColoured(THREE, [
       { geo: parts[0].geo, color: body, glow: DRONE_LOOK.selfLight },
       { geo: armsX(THREE), at: [0, 0.05, 0], color: arms, glow: DRONE_LOOK.selfLight },
-      { geo: LEAN ? sph(0.1) : parts[2].geo, at: [0, -0.1, 0.5], color: light, glow: 1.6 },
-      { geo: sph(0.12), at: [0.78, 0.1, 0.78], color: DRONE_LOOK.navRed, glow: 1.6 },
-      { geo: sph(0.12), at: [-0.78, 0.1, 0.78], color: DRONE_LOOK.navGreen, glow: 1.6 }
+      { geo: hubsX(THREE), at: [0, 0.05, 0], color: 0x141518, glow: 0 },
+      { geo: LEAN ? sph(0.1) : parts[2].geo, at: [0, -0.1, 0.5], color: light, glow: 1.6 * DRONE_LOOK.lampBoost },
+      { geo: sph(0.12), at: [0.78, 0.1, 0.78], color: DRONE_LOOK.navRed, glow: 1.6 * DRONE_LOOK.lampBoost },
+      { geo: sph(0.12), at: [-0.78, 0.1, 0.78], color: DRONE_LOOK.navWhite, glow: 1.6 * DRONE_LOOK.lampBoost }
     ]);
-    const [, strobe, under] = droneLights(THREE, light);
-    return [{ geo: one, mat: glowMaterial(THREE), offset: [0, 0, 0], swing: null, nav: true, look: parts[0].look }, strobe, under];
+    const [, strobe] = droneLights(THREE);
+    return [{ geo: one, mat: glowMaterial(THREE), offset: [0, 0, 0], swing: null, nav: true, look: parts[0].look }, strobe];
   }
   const arm = new THREE.BoxGeometry(2.2, 0.08, 0.12);
   parts.push({ geo: arm, mat: parts[0].mat, offset: [0, 0.05, 0], swing: 'yaw45' });
   parts.push({ geo: arm, mat: parts[0].mat, offset: [0, 0.05, 0], swing: 'yaw-45' });
   const rotor = new THREE.CylinderGeometry(0.5, 0.5, 0.03, 14);
-  const rm = new THREE.MeshBasicMaterial({ color: 0xb8c2cc, transparent: true, opacity: 0.3, depthWrite: false });
+  // A spinning prop: a faint dark disc (the blades a blur), never a pale one.
+  const rm = new THREE.MeshBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.16, depthWrite: false });
   for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) parts.push({ geo: rotor, mat: rm, offset: [x, 0.16, z], swing: 'spin', flat: true });
-  // A soft glow and a light trail, so a drone reads as a moving light from afar.
-  parts.push({ geo: GLOW_GEO(THREE), mat: new THREE.MeshBasicMaterial({ color: light, transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false }), offset: [0, 0, 0], swing: null, flat: true });
-  parts.push({ geo: TRAIL_GEO(THREE), mat: new THREE.MeshBasicMaterial({ color: light, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }), offset: [0, 0, 0], swing: null, flat: true });
-  parts.push(...droneLights(THREE, light));
+  parts.push(...droneLights(THREE));
   return parts;
 }
 
@@ -249,7 +258,6 @@ export function createActors(THREE, scene, world, settings) {
   const phone = settings.tier === 'phone' || settings.tier === 'legacy';
   LEAN = !!settings.legacy;
   LEAN_DRONES = !!settings.leanDrones;
-  underMats.length = 0;
   const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...o });
   // The other side.
   const scanners = new Crowd(THREE, root, quadParts(THREE, M, 0xff3d3d, ENEMY_BODY), Math.round(settings.crowdCap / 2), { fly: 1 });
@@ -264,7 +272,7 @@ export function createActors(THREE, scene, world, settings) {
     { geo: new THREE.BoxGeometry(4.2, 1.8, 15), mat: M(hull, { metalness: 0.4, roughness: 0.4 }), offset: [0, 0.6, 0], swing: null },
     { geo: wakeGeo, mat: wakeMat, offset: [0, 0.15, 0], swing: null, flat: true },
     { geo: new THREE.BoxGeometry(3.2, 1.8, 5), mat: M(cabin, { metalness: 0.7, roughness: 0.2, emissive: light, emissiveIntensity: 0.35 }), offset: [0, 2.3, -2], swing: null },
-    { geo: new THREE.SphereGeometry(0.45, 8, 6), mat: new THREE.MeshBasicMaterial({ color: light }), offset: [0, 3.6, -2], swing: null, flat: true, name: lightName }
+    { geo: new THREE.SphereGeometry(LAMP(0.45), 8, 6), mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, light) }), offset: [0, 3.6, -2], swing: null, flat: true, name: lightName }
   ];
   const darkBoats = new Crowd(THREE, root, boatParts(0x14161a, 0x1c1f26, 0xff3d3d), 24);
   const signalMat = new THREE.MeshBasicMaterial({ color: 0xff3d3d });
@@ -308,7 +316,7 @@ export function createActors(THREE, scene, world, settings) {
   // Allies: lit boats and cargo ships (green), partner drones (green light).
   const allyBoats = new Crowd(THREE, root, boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.green), 10);
   const cargoShips = new Crowd(THREE, root, boatParts(0xe9edf1, 0x2a4a68, PG1_COLORS.green).map((p, i) => (i === 0 ? { ...p, geo: new THREE.BoxGeometry(7, 2.6, 30) } : p)), 4);
-  const partners = new Crowd(THREE, root, quadParts(THREE, M, PG1_COLORS.green, 0xdff7e8), 12, { fly: 1 });
+  const partners = new Crowd(THREE, root, quadParts(THREE, M, PG1_COLORS.green, GRAPHITE), 12, { fly: 1 });
   const crowds = [scanners, swarm, darkBoats, signals, workspaces, sentinels, commander, repair, pilots, rovers, allyBoats, cargoShips, partners];
   const PG1_UNITS = [sentinels, commander, repair, pilots, rovers];
   const ENEMIES = [scanners, swarm, darkBoats, signals, workspaces];
@@ -609,9 +617,6 @@ export function createActors(THREE, scene, world, settings) {
     for (const l of labels) { l.ttl -= dt; l.sp.position.set(l.x0, l.y0 + Math.min(4, (6 - l.ttl) * 0.6), l.z0); l.sp.scale.copy(l.s0); l.sp.material.opacity = Math.min(1, Math.max(0, l.ttl)); if (labelBox) fitLabel(l.sp, camera); }
     for (let i = labels.length - 1; i >= 0; i--) if (labels[i].ttl <= 0) { root.remove(labels[i].sp); labels[i].sp.material.map.dispose(); labels[i].sp.material.dispose(); labels.splice(i, 1); }
     for (const c of PG1_UNITS) for (const a of c.agents) { const rr = Math.hypot(a.x, a.z); if (rr > pg1MaxR) pg1MaxR = rr; }
-    // The underglow: faint, at night only.
-    const glow = DRONE_LOOK.glowNight * Math.max(0, Math.min(1, (world.env && world.env.night) || 0));
-    for (const m of underMats) m.opacity = glow;
     // Nothing that flies goes through a building (kingdom-flight.js): every
     // drone stays DRONE_CLEARANCE above the highest roof within DRONE_RADIUS,
     // and climbs early towards a building ahead. PG1's own tower
@@ -664,8 +669,20 @@ export function createActors(THREE, scene, world, settings) {
     setLanterns(n) { lanternsLit = Math.max(0, Math.min(world.lanterns.length, Number(n) || 0)); return lanternsLit; },
     commanderTo(p) { if (p) { cmd.mode = 'hover'; cmd.target = insideCity({ x: p.x, y: Math.max((p.y || 0) + 30, 50), z: p.z }, CITY_R - 40); cmd.until = performance.now() + 15000; } else if (cmd.mode === 'hover') { cmd.mode = 'docked'; cmd.target = { ...DOCK }; } },
     get commanderMode() { return cmd.mode; },
-    // The drones' look (tests): each flying crowd's body colour and metalness, its lights, and the underglow now.
-    droneLook() { return [scanners, swarm, workspaces, sentinels, commander, repair, partners].map((c) => ({ body: c.parts[0].look.body, metalness: c.parts[0].mat.metalness, emissive: c.parts[0].look.selfLight, lean: !!c.parts[0].mat.customProgramCacheKey, nav: c.parts.filter((p) => p.nav).length, underglow: (c.parts.find((p) => p.mat.name === 'drone-underglow') || {}).mat?.opacity ?? null })); },
+    // The drones' look (tests): each flying crowd's body colour and metalness, and its lights.
+    droneLook() { return [scanners, swarm, workspaces, sentinels, commander, repair, partners].map((c) => ({ body: c.parts[0].look.body, metalness: c.parts[0].mat.metalness, emissive: c.parts[0].look.selfLight, lean: !!c.parts[0].mat.customProgramCacheKey, nav: c.parts.filter((p) => p.nav).length, underglow: null })); },
+    // See-through glow bubbles, discs or trails round a drone or crowd (tests: none).
+    glowBubbles() {
+      const out = [];
+      for (const c of crowds) for (const p of c.parts) {
+        const g = p.geo && p.geo.type; const m = p.mat;
+        const seeThrough = m && m.transparent && (m.blending === this.THREE_ADD || m.opacity < 0.95);
+        const bubble = g === 'IcosahedronGeometry' || g === 'CircleGeometry' || (g === 'SphereGeometry' && seeThrough) || (g === 'CylinderGeometry' && seeThrough && m.blending === this.THREE_ADD && c.fly);
+        if (bubble && seeThrough) out.push({ crowd: c.parts[0].mesh.name, geometry: g, opacity: m.opacity });
+      }
+      return out;
+    },
+    THREE_ADD: THREE.AdditiveBlending,
     get fired() { return { ...fired }; },
     get pg1MaxR() { return pg1MaxR; },
     get sentinels() { return sentinels.live; },

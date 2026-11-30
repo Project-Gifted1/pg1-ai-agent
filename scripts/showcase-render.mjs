@@ -51,7 +51,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { SHOTS, shotById as baseShotById, planShot, poseAt, frameCount, SHOWCASE_FPS, STILLS, stillById, cameraPosition } from '../lib/showcase/shots.mjs';
+import { SHOTS, shotById as baseShotById, planShot, poseAt, frameCount, SHOWCASE_FPS, STILLS, stillById, cameraPosition, CAM_SMOOTH, smoothCamera, pathJerk } from '../lib/showcase/shots.mjs';
 import { REEL_ID, REEL_SHOTS, REEL_WINDOW_DAYS, STILL_SCALE, STILL_LOOK, reelShotById, planReelShot, followPose, pickReelEvents, reelCounts, pickWeatherChange, weatherFromRecord } from '../lib/showcase/reel.mjs';
 
 // A Showcase shot or a reel shot (lib/showcase/reel.mjs), by id.
@@ -193,6 +193,9 @@ export async function recordedWeather(now, log = () => {}, fetchImpl = globalThi
 // The virtual clock, before any page script: frames only when the script steps them.
 export const CLOCK_SCRIPT = `(() => {
   let vt = 1000; let base = Date.now(); let q = []; let seq = 0; let free = null;
+  // Seeded (mulberry32): two loads of a shot play out the same (a follow
+  // shot is recorded once, its camera smoothed, then drawn: shots.mjs smoothCamera).
+  let rs = 0x9e3779b9; Math.random = () => { rs = (rs + 0x6d2b79f5) >>> 0; let t = rs; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const realDate = Date;
   performance.now = () => vt;
   Date.now = () => base + vt;
@@ -481,6 +484,17 @@ export const REEL_LOOK = Object.freeze({ fogScale: 0.3, bloom: 1, emblem: 0.55 }
 const recordedMs = (iso) => Date.parse(`${iso}:00Z`); // Open-Meteo local time; Dublin is on GMT in November
 
 export async function renderReelShot(browser, origin, shot, opts, data, log) {
+  // A follow shot with a smoothed camera (shots.mjs CAM_SMOOTH): first a pass
+  // that records the camera frame by frame without drawing, then the shot
+  // drawn on the smoothed path (no judder, no lurch as it locks on).
+  if (CAM_SMOOTH[shot.id] && !opts.recordOnly && !opts.poses && opts.at === null) {
+    const rec = await renderReelShot(browser, origin, shot, { ...opts, recordOnly: true, keepFrames: false }, data, log);
+    if (rec && rec.poses && rec.poses.every(Boolean)) {
+      log(`${shot.id}: camera path smoothed (sigma ${CAM_SMOOTH[shot.id]} frames; jerk ${pathJerk(rec.poses).toFixed(1)} -> ${pathJerk(smoothCamera(rec.poses, CAM_SMOOTH[shot.id])).toFixed(1)})`);
+      return renderReelShot(browser, origin, shot, { ...opts, poses: smoothCamera(rec.poses, CAM_SMOOTH[shot.id]) }, data, log);
+    }
+  }
+  const recorded = [];
   const reel = data.reel || {}; const picks = reel.picks || {}; const wx = reel.weather;
   const need = { probe: picks.probe, signed: picks.signed, director: picks.director && picks.director.length >= 2 ? picks.director : null }[shot.replay];
   if (shot.replay && !need) return { id: shot.id, title: shot.title, skipped: `no real ${shot.replay === 'signed' ? 'signed result' : shot.replay === 'probe' ? 'probe with a country' : 'events for the director'} in the last ${reel.days} days` };
@@ -546,6 +560,8 @@ export async function renderReelShot(browser, origin, shot, opts, data, log) {
     if (pose && plan.follow === 'event') pose = followPose(pose, await page.evaluate((id) => window.showcase.whereIs(id), ids[0]), t);
     if (pose && plan.follow === 'seal') pose = followPose(pose, await page.evaluate(() => window.showcase.sealAt()), t);
     if (pose && plan.follow === 'tram') pose = followPose(pose, await page.evaluate(() => { const tr = window.showcase.scene.trams()[0]; return tr ? { x: tr.x - tr.dir * 40, y: 17, z: tr.z } : null; }), t);
+    if (opts.poses && opts.poses[i]) pose = opts.poses[i];
+    if (opts.recordOnly) { recorded.push(pose); await page.evaluate(([p, ms]) => { if (p) window.showcase.pose(p); window.__showcase.advance(ms); }, [pose, step]); continue; }
     if (dayNight) await page.evaluate((ms) => window.__showcase.setDate(ms), dayNight[0] + (dayNight[1] - dayNight[0]) * t);
     if (shot.light === 'recorded' && !cleared && t >= 0.42) { cleared = true; await page.evaluate((w) => window.showcase.weatherNow(w), wx.clear); }
     lastPose = pose;
@@ -558,6 +574,7 @@ export async function renderReelShot(browser, origin, shot, opts, data, log) {
     if (i === total - 1) infos.last = info;
     if (i === 0 || (i + 1) % 15 === 0 || i === total - 1) log(`${shot.id}: frame ${i + 1}/${total} (${((Date.now() - t0) / 1000 / (i + 1)).toFixed(1)} s a frame)`);
   }
+  if (opts.recordOnly) { await ctx.close(); return { id: shot.id, poses: recorded }; }
   // The still (slides, Story): one more frame after the shot, drawn at 2x
   // with the still's look (lighter fog, less bloom) and its own pose where
   // the plan has one (else the pose at the still's moment; a follow shot

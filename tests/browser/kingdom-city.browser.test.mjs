@@ -141,3 +141,59 @@ test('the real weather drives the sky (rain at night: wet roads, streaks), never
   assert.equal((await view(page)).threat, v.threat);
   assert.deepEqual(errors, []);
 });
+
+// The Cycles reel's look on the live City (cycles-reel/nov24-render; unit
+// rules in tests/kingdom-reel-look.test.mjs): checked on the drawn city.
+test('the reel look: no stacked tiers, crown bands on few towers, one lane-paint mesh, no glow bubbles, straight level airliners', { skip, timeout: 900000 }, async (t) => {
+  const { page, errors } = await openCity(t, { tier: 'balanced', width: 412, height: 860, weather: { state: 'clear', source: 'open-meteo', cloud: 0.1 } });
+  await frames(page, 4);
+  const sky = await page.evaluate(() => window.kingdomUi.scene().skyline());
+  // No stacked tiers: at most two parts per tower, and a second one only as the reel's slender setback.
+  const towers = new Map();
+  for (const b of sky.filter((x) => x.kind === 'box')) { const k = `${b.x.toFixed(2)}|${b.z.toFixed(2)}`; if (!towers.has(k)) towers.set(k, []); towers.get(k).push(b); }
+  let setbacks = 0; let tallGlass = 0;
+  for (const parts of towers.values()) {
+    const stack = parts.filter((p) => p.style !== 5).sort((a, b) => a.y - b.y);
+    if (!stack.length) continue;
+    assert.ok(stack.length <= 2, `a tower of ${stack.length} tiers at ${stack[0].x.toFixed(0)}, ${stack[0].z.toFixed(0)}`);
+    const total = stack.reduce((s, p) => s + p.h, 0);
+    if ((stack[0].style === 0 || stack[0].style === 3) && total > 80) tallGlass++;
+    if (stack.length === 2) {
+      setbacks++;
+      const [lo, hi] = stack;
+      assert.ok(Math.abs(hi.y - (lo.y + lo.h)) < 0.01, 'the top tier sits on the tower');
+      assert.ok(Math.abs(hi.h / (lo.h + hi.h) - 0.16) < 0.01, 'its top 16%');
+      assert.ok(Math.abs(hi.w / lo.w - 0.86) < 0.01, 'inset 7% each side');
+      assert.ok(lo.style === 0 || lo.style === 3, 'glass or metal only');
+      assert.ok(lo.h + hi.h > 80, 'over 80 m only');
+    }
+  }
+  t.diagnostic(`${towers.size} box towers, ${tallGlass} glass or metal over 80 m, ${setbacks} with a setback`);
+  assert.ok(setbacks <= Math.ceil(tallGlass * 0.5), 'a setback on a minority of tall glass towers');
+  // Crown LED bands: one per banded tower, on few of the towers over 70 m.
+  const tall = sky.filter((b) => b.kind !== 'crown' && b.y + b.h >= 70 && b.style !== 5);
+  const banded = sky.filter((b) => b.crown > 0);
+  t.diagnostic(`${banded.length} crown bands on ${tall.length} tower parts over 70 m`);
+  assert.ok(banded.length <= Math.ceil(tall.length * 0.3), `${banded.length} bands`);
+  assert.ok(banded.every((b) => b.y + b.h >= 70 && b.kind !== 'twist'));
+  // The road paint: one merged mesh.
+  const lane = await page.evaluate(() => window.kingdomUi.scene().lanePaint());
+  assert.ok(lane && !lane.instanced && lane.triangles > 5000, JSON.stringify(lane));
+  // No see-through glow bubble, disc or trail round a drone or crowd, and no white drone body.
+  assert.deepEqual(await page.evaluate(() => window.kingdomUi.scene().glowBubbles()), []);
+  const names = await page.evaluate(() => { const out = []; window.__kingdomScene && window.__kingdomScene.traverse((o) => { if (o.isMesh && /underglow|drone-glow/.test(o.material && o.material.name || '')) out.push(o.name); }); return out; });
+  assert.deepEqual(names, []);
+  // Airliners: sampled over frames, each on one straight line at one height, 60 m clear of the tower.
+  const samples = [];
+  for (let i = 0; i < 6; i++) { samples.push(await page.evaluate(() => window.kingdomUi.scene().aircraft())); await frames(page, 1); }
+  for (let k = 0; k < samples[0].length; k++) {
+    const pts = samples.map((s) => s[k]);
+    for (const p of pts) assert.equal(p.y, pts[0].y, 'steady height');
+    const a = pts[0]; const b = pts[pts.length - 1]; const L = Math.hypot(b.x - a.x, b.z - a.z);
+    if (L > 1) {
+      for (const p of pts) assert.ok(Math.abs((p.x - a.x) * (b.z - a.z) - (p.z - a.z) * (b.x - a.x)) / L < 0.01, 'straight');
+      const off = Math.abs(a.x * (b.z - a.z) - a.z * (b.x - a.x)) / L; assert.ok(off >= 60 - 1e-3, `its line passes ${off.toFixed(1)} m from the tower`);
+    }
+  }
+  assert.deepEqual(errors, []);
+});

@@ -13,7 +13,7 @@
  *     may look softer on this phone);
  *   - the banner at 360 px never leaves a word alone on its last line;
  *   - the drones on Low (no environment map) have a light, lit body, nav
- *     lights and a strobe, and an underglow at night only;
+ *     lights and a strobe (graphite shells, no underglow: the reel's);
  *   - no page errors.
  * Frame times are not asserted (CI draws 3D in software); draw calls and
  * triangles are the same on any GPU.
@@ -151,7 +151,7 @@ test('Galaxy A07 profile, 360 px: the banner never leaves a word alone on its la
 });
 
 for (const [name, at] of [['night', NIGHT], ['day', Date.UTC(2026, 10, 23, 12, 30)]]) {
-  test(`Galaxy A07 profile, Low (no environment map), ${name}: drones have a light lit body, nav lights and a strobe; underglow at night only`, { skip, timeout: 900000 }, async (t) => {
+  test(`Galaxy A07 profile, Low (no environment map), ${name}: drones have a graphite self-lit body, nav lights and a strobe, no underglow`, { skip, timeout: 900000 }, async (t) => {
     const { page, errors } = await openA07(t, { tier: 'legacy', at, weather: { state: 'clear', source: 'open-meteo', cloud: 0.1 } });
     await frames(page, 3);
     const look = await page.evaluate(() => window.kingdomUi.scene().droneLook());
@@ -160,11 +160,12 @@ for (const [name, at] of [['night', NIGHT], ['day', Date.UTC(2026, 10, 23, 12, 3
     for (const c of look.crowds) {
       const r = (c.body >> 16) & 255; const g = (c.body >> 8) & 255; const b = c.body & 255;
       const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-      assert.ok(lum >= 0.5, `body #${c.body.toString(16)} is too dark (${lum.toFixed(2)})`);
+      // Graphite (the reel's shell): dark, never white, with a little light of its own.
+      assert.ok(lum > 0.15 && lum < 0.35, `body #${c.body.toString(16)} (${lum.toFixed(2)})`);
       assert.ok(c.metalness <= 0.3, `metalness ${c.metalness}: a metal body is black with no environment map`);
       assert.ok(c.emissive > 0, 'the body has a little light of its own');
-      assert.equal(c.nav, 3, 'nav lights, strobe and underglow');
-      if (name === 'night') assert.ok(c.underglow > 0 && c.underglow <= 0.3, `underglow ${c.underglow}`); else assert.equal(c.underglow, 0);
+      assert.equal(c.nav, 2, 'nav lights and strobe');
+      assert.equal(c.underglow, null, 'no underglow');
     }
     assert.deepEqual(errors, []);
   });

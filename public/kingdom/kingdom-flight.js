@@ -72,3 +72,47 @@ export function insideBox(boxes, x, y, z, pad = 0) {
   }
   return null;
 }
+
+// --- airliners (the reel's: one straight, steady line each) ---------------------------
+// An airliner flies one straight line at a constant speed and a steady
+// height: no loop in view, no re-aiming, no stutter, no height change, no
+// pause. Its line passes at least AIRLINER.towerClear (horizontally) from
+// the PG1 Tower at the origin, and so far out past the city (AIRLINER.reach
+// each way from the closest point) that it starts and ends deep in the haze;
+// only there, out of sight, does it begin its line again.
+export const AIRLINER = Object.freeze({ towerClear: 60, reach: 9000 });
+// route: { from: [x, y, z], to: [x, y, z], v } (metres, m/s); the height is
+// the route's mean, raised by `lift` (to clear every roof under it).
+export function airlinerLine(route, { lift = 0 } = {}) {
+  const dx = route.to[0] - route.from[0]; const dz = route.to[2] - route.from[2]; const L = Math.hypot(dx, dz) || 1;
+  const dir = [dx / L, dz / L];
+  const y = (route.from[1] + route.to[1]) / 2 + lift;
+  // The line's closest point to the tower, pushed out to towerClear.
+  const mid = [(route.from[0] + route.to[0]) / 2, (route.from[2] + route.to[2]) / 2];
+  return keepLineClear({ o: [0, 0], dir, y, v: route.v, len: 2 * AIRLINER.reach, s: 0 }, mid);
+}
+// The line through `through` [x, z] along p.dir, at least towerClear from the
+// tower; its start AIRLINER.reach before the closest point to the tower.
+export function keepLineClear(p, through) {
+  const n = [-p.dir[1], p.dir[0]];
+  let off = through[0] * n[0] + through[1] * n[1];
+  if (Math.abs(off) < AIRLINER.towerClear) off = (off < 0 ? -1 : 1) * AIRLINER.towerClear;
+  const c = [n[0] * off, n[1] * off];
+  return { ...p, o: [c[0] - p.dir[0] * AIRLINER.reach, c[1] - p.dir[1] * AIRLINER.reach], len: 2 * AIRLINER.reach };
+}
+// Where it is after s metres along the line, level (no pitch).
+export function airlinerAt(p, s = p.s) {
+  return { x: p.o[0] + p.dir[0] * s, y: p.y, z: p.o[1] + p.dir[1] * s, heading: Math.atan2(p.dir[0], p.dir[1]), pitch: 0 };
+}
+// One step: on at its steady speed; past the far end (deep in the haze) it starts its line again.
+export function airlinerStep(p, dt) { p.s += p.v * dt; if (p.s > p.len) p.s -= p.len; return p; }
+// The showcase's "an airliner crosses the view": its line through `point`
+// ([x, y, z]), reaching it in `inSeconds`, same heading and speed, level at
+// the point's height (raised to clear roofs) and clear of the tower.
+export function airlinerThrough(p, point, inSeconds = 2, { minY = 0 } = {}) {
+  const q = keepLineClear({ ...p, y: Math.max(point[1], minY) }, [point[0], point[2]]);
+  // The point's distance along the new line, minus what it flies in inSeconds.
+  const along = (point[0] - q.o[0]) * q.dir[0] + (point[2] - q.o[1]) * q.dir[1];
+  q.s = Math.max(0, along - p.v * inSeconds);
+  return q;
+}
