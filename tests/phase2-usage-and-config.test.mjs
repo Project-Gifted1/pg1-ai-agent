@@ -27,6 +27,25 @@ test('toolErrorTelemetryStatus splits caller mistakes from PG1 failures', () => 
   assert.equal(toolErrorTelemetryStatus({ code: 'upstream_unavailable' }), 'upstream_error');
   assert.equal(toolErrorTelemetryStatus({ code: 'rate_limited' }), 'rate_limited');
   assert.equal(toolErrorTelemetryStatus({ code: 'something_new' }), 'tool_error');
+  // check_agent_message's URL mode: the caller's page or the remote site, never PG1's own failure.
+  for (const code of ['too_large', 'unsupported_content_type', 'redirect_refused']) assert.equal(toolErrorTelemetryStatus({ code }), 'invalid_input', code);
+  assert.equal(toolErrorTelemetryStatus({ code: 'fetch_failed' }), 'upstream_error');
+});
+
+test('every structured example on the agent card runs and returns a result (directories run them as task checks)', async () => {
+  const fs = await import('node:fs');
+  const { runReadOnlyTool } = await import('../api/mcp.mjs');
+  const card = JSON.parse(fs.readFileSync(new URL('../public/.well-known/agent-card.json', import.meta.url), 'utf8'));
+  let ran = 0;
+  for (const s of card.skills) {
+    const ex = (s.examples || [])[0];
+    if (!ex || !ex.startsWith('{')) continue;
+    const { skill, arguments: args } = JSON.parse(ex);
+    const r = await runReadOnlyTool(skill, args, { identifier: `card-example-${skill}` });
+    assert.ok(r && typeof r === 'object', skill);
+    ran++;
+  }
+  assert.ok(ran >= 4);
 });
 
 test('every error status has a fault; unknown_tool is not an error', () => {
