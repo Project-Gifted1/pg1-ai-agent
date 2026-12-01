@@ -141,8 +141,8 @@ test('MCP 2026-07-28 (modern) clients: stateless tools/list and tools/call with 
   // Base64-sentinel Mcp-Name is decoded before comparing.
   const b64 = `=?base64?${Buffer.from('verify_result').toString('base64')}?=`;
   assert.equal((await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'verify_result', arguments: { result: {}, signature: 'x' }, _meta: meta } }, hdr('tools/call', b64))).statusCode, 200);
-  // Header problems: 400 HeaderMismatch (-32020).
-  for (const headers of [{}, { ...hdr('tools/list'), 'mcp-protocol-version': '2025-06-18' }, { 'mcp-protocol-version': V }, hdr('tools/call')]) {
+  // A header that contradicts the body: 400 HeaderMismatch (-32020).
+  for (const headers of [{ ...hdr('tools/list'), 'mcp-protocol-version': '2025-06-18' }, hdr('tools/call')]) {
     const r = await post({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: { _meta: meta } }, headers);
     assert.equal(r.statusCode, 400, JSON.stringify(headers));
     assert.equal(r.body.error.code, -32020);
@@ -150,8 +150,23 @@ test('MCP 2026-07-28 (modern) clients: stateless tools/list and tools/call with 
   const wrongName = await post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'verify_result', arguments: {}, _meta: meta } }, hdr('tools/call', 'check_wallet_age'));
   assert.equal(wrongName.statusCode, 400);
   assert.equal(wrongName.body.error.code, -32020);
-  // A header saying modern with no _meta version is a mismatch too.
-  assert.equal((await post({ jsonrpc: '2.0', id: 6, method: 'tools/list' }, hdr('tools/list'))).body.error.code, -32020);
+  // Lenient: missing mirrored headers are accepted and answered the modern way.
+  for (const headers of [{}, { 'mcp-protocol-version': V }]) {
+    const r = await post({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: { _meta: meta } }, headers);
+    assert.equal(r.statusCode, 200, JSON.stringify(headers));
+    assert.equal(r.body.result.resultType, 'complete');
+  }
+  assert.equal((await post({ jsonrpc: '2.0', id: 41, method: 'tools/call', params: { name: 'verify_result', arguments: { result: {}, signature: 'x' }, _meta: meta } }, hdr('tools/call'))).statusCode, 200);
+  // A modern header with no _meta version, or a legacy version in _meta, or initialize with any headers: served the legacy way (seen live 30 Nov: 210 such calls were wrongly rejected).
+  const noMeta = await post({ jsonrpc: '2.0', id: 6, method: 'tools/list' }, hdr('tools/list'));
+  assert.equal(noMeta.statusCode, 200);
+  assert.equal(noMeta.body.result.resultType, undefined);
+  const legacyMeta = await post({ jsonrpc: '2.0', id: 61, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2025-06-18' } } }, { 'mcp-protocol-version': '2025-06-18' });
+  assert.equal(legacyMeta.statusCode, 200);
+  assert.ok(Array.isArray(legacyMeta.body.result.tools));
+  const initModern = await post({ jsonrpc: '2.0', id: 62, method: 'initialize', params: { protocolVersion: '2025-06-18', _meta: meta } }, hdr('initialize'));
+  assert.equal(initModern.statusCode, 200);
+  assert.equal(initModern.body.result.protocolVersion, '2025-06-18');
   // Unknown version: 400 UnsupportedProtocolVersion (-32022) listing what PG1 supports.
   const old = await post({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: { _meta: { ...meta, 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } } }, { ...hdr('tools/list'), 'mcp-protocol-version': '1900-01-01' });
   assert.equal(old.statusCode, 400);
