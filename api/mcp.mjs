@@ -4309,25 +4309,26 @@ export function modernMcpRequest(headers, method, params) {
   // server/discover is how a client finds out what PG1 speaks: always
   // answered (modern-shaped when the body is modern), never rejected.
   if (method === 'server/discover') return MCP_MODERN_PROTOCOL_VERSIONS.includes(String(bodyVersion)) ? { version: String(bodyVersion) } : null;
-  if (bodyVersion === undefined) {
-    if (headerVersion && MCP_MODERN_PROTOCOL_VERSIONS.includes(String(headerVersion))) return mismatch(`MCP-Protocol-Version header is ${headerVersion} but the body's _meta has no ${MCP_PROTOCOL_VERSION_META}`);
-    return null;
-  }
+  // Lenient by design: PG1 answers every client it can. A request with no
+  // modern _meta version is served the legacy way whatever its headers say
+  // (initialize always is), and a missing mirrored header is accepted; only
+  // a header that contradicts the body is rejected, since that is what the
+  // check exists to stop.
+  if (bodyVersion === undefined || method === 'initialize') return null;
+  // A legacy version named in _meta: serve it the legacy way.
+  if (MCP_LEGACY_PROTOCOL_VERSIONS.includes(String(bodyVersion))) return null;
   if (!MCP_MODERN_PROTOCOL_VERSIONS.includes(String(bodyVersion))) {
     return { status: 400, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: [...MCP_SUPPORTED_PROTOCOL_VERSIONS], requested: String(bodyVersion) } } };
   }
-  if (!headerVersion) return mismatch('the MCP-Protocol-Version header is missing');
-  if (String(headerVersion) !== String(bodyVersion)) return mismatch(`MCP-Protocol-Version header ${headerVersion} does not match the body's ${bodyVersion}`);
+  if (headerVersion && String(headerVersion) !== String(bodyVersion)) return mismatch(`MCP-Protocol-Version header ${headerVersion} does not match the body's ${bodyVersion}`);
   const headerMethod = h('mcp-method');
-  if (!headerMethod) return mismatch('the Mcp-Method header is missing');
-  if (String(headerMethod) !== method) return mismatch(`Mcp-Method header '${headerMethod}' does not match body value '${method}'`);
+  if (headerMethod && String(headerMethod) !== method) return mismatch(`Mcp-Method header '${headerMethod}' does not match body value '${method}'`);
   const field = MCP_NAMED_METHODS[method];
   if (field) {
     const headerName = h('mcp-name');
-    if (headerName === undefined || headerName === null || headerName === '') return mismatch('the Mcp-Name header is missing');
-    const decoded = decodeMcpHeaderValue(headerName);
+    const decoded = headerName === undefined || headerName === null || headerName === '' ? undefined : decodeMcpHeaderValue(headerName);
     const bodyName = params ? params[field] : undefined;
-    if (decoded === null || decoded !== String(bodyName)) return mismatch(`Mcp-Name header value does not match body value '${String(bodyName).slice(0, 80)}'`);
+    if (decoded !== undefined && (decoded === null || decoded !== String(bodyName))) return mismatch(`Mcp-Name header value does not match body value '${String(bodyName).slice(0, 80)}'`);
   }
   return { version: String(bodyVersion) };
 }
