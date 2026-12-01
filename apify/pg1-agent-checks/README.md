@@ -2,7 +2,7 @@
 
 **Check what your AI agent is about to trust, before it acts.**
 
-AI agents read messages from other agents, install packages, visit sites and move money, often with no one watching. PG1 Agent Checks screens each of those in one run and gives you one clear row per check.
+AI agents read messages from other agents, install packages, visit sites, sign swaps and move money, often with no one watching. PG1 Agent Checks screens each of those in one run and gives you one clear row per check.
 
 ## What it checks
 
@@ -13,6 +13,7 @@ AI agents read messages from other agents, install packages, visit sites and mov
 | **Wallet** | A wallet address | Whether it is on the public sanctions lists PG1 screens |
 | **Hostname** | `example.com` | `listed`, `lookalike` (imitates a well-known brand) or `not_listed` |
 | **CVE** | `CVE-2021-44228` | Severity score and whether it is on the known-exploited list |
+| **Swap (before signing)** | The unsigned swap transaction (`0x02…`) and the owner's instructions: chain, recipient, minimum out, optionally router, tokens, amount, deadline and fee limit | `matches_intent`, `review`, `does_not_match` or `not_evaluated`, with the reason codes (for example `SWAP_RECIPIENT_MISMATCH`, `SWAP_MIN_OUT_BELOW_FLOOR`). PG1 decodes the raw bytes itself; nothing is signed or sent |
 
 "No findings" means nothing was found in the sources PG1 checks. It is not a guarantee.
 
@@ -32,6 +33,22 @@ Example input:
   "cves": ["CVE-2021-44228"]
 }
 ```
+
+A swap check (paste cases from PG1's [public test set](https://pg1-ai-agent.vercel.app/testsets/swap-intent-v1.json) as they are):
+
+```json
+{
+  "swaps": [
+    {
+      "id": "my-swap-1",
+      "transaction": "0x02f9022e…",
+      "intent": { "chain_id": 8453, "recipient": "0xa1a1…a1a1", "min_amount_out": "185000000", "router": "0xb2b2…b2b2", "max_deadline_seconds": 300 }
+    }
+  ]
+}
+```
+
+`matches_intent` means the transaction does what the instructions ask on every field checked. It does not judge the tokens, the router, the price or anything on chain, and it is not advice to sign.
 
 Each result row has `check`, `target`, `ok`, `verdict`, `summary`, `error` and the full `result`.
 

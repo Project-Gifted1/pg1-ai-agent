@@ -20,15 +20,43 @@ export const CHECKS = Object.freeze({
   },
   wallets: { tool: 'check_wallet_sanctions', args: (s) => (/^[A-Za-z0-9]{20,128}$/.test(s.trim()) ? { address: s.trim() } : null), label: (s) => s.trim() },
   hostnames: { tool: 'check_hostname_reputation', args: (s) => { const h = s.trim().toLowerCase().replace(/\.$/, ''); return /^[a-z0-9.-]+\.[a-z0-9-]{2,}$/.test(h) && !/[/:\s]/.test(h) ? { hostname: h } : null; }, label: (s) => s.trim() },
-  cves: { tool: 'get_cve_details', args: (s) => (/^CVE-\d{4}-\d{4,}$/i.test(s.trim()) ? { cve_id: s.trim().toUpperCase() } : null), label: (s) => s.trim().toUpperCase() }
+  cves: { tool: 'get_cve_details', args: (s) => (/^CVE-\d{4}-\d{4,}$/i.test(s.trim()) ? { cve_id: s.trim().toUpperCase() } : null), label: (s) => s.trim().toUpperCase() },
+  // An unsigned swap and the owner's instructions: an object (or its JSON
+  // text) { transaction: "0x02...", intent: { chain_id, recipient,
+  // min_amount_out, ... }, expected_sha256? }. PG1 decodes the raw bytes.
+  swaps: { tool: 'check_swap_intent', objects: true, args: swapArgs, label: swapLabel }
 });
+
+function asSwap(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') { try { const o = JSON.parse(raw); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } }
+  return null;
+}
+
+function swapArgs(raw) {
+  const o = asSwap(raw);
+  if (!o || typeof o.transaction !== 'string' || !/^0x[0-9a-fA-F]{4,}$/.test(o.transaction.trim())) return null;
+  const i = o.intent;
+  if (!i || typeof i !== 'object' || Array.isArray(i) || i.chain_id == null || !i.recipient || i.min_amount_out == null) return null;
+  return { transaction: o.transaction.trim(), intent: i, ...(typeof o.expected_sha256 === 'string' ? { expected_sha256: o.expected_sha256 } : {}) };
+}
+
+function swapLabel(raw) {
+  const o = asSwap(raw);
+  if (!o) return String(typeof raw === 'string' ? raw : '').trim().slice(0, 80) || 'swap';
+  if (typeof o.id === 'string' && o.id.trim()) return o.id.trim().slice(0, 80);
+  const tx = typeof o.transaction === 'string' ? o.transaction.trim() : '';
+  const i = o.intent || {};
+  return `swap ${tx.slice(0, 10)}…${i.chain_id != null ? ` on chain ${i.chain_id}` : ''}`;
+}
 
 const INPUT_HINT = {
   packages: 'use ecosystem:name or ecosystem:name@version, e.g. npm:lodash@4.17.21',
   wallets: 'not a wallet address',
   hostnames: 'use a bare hostname such as example.com (no https:// or path)',
   cves: 'use a CVE id such as CVE-2021-44228',
-  agentMessages: 'empty text'
+  agentMessages: 'empty text',
+  swaps: 'give { "transaction": "0x02...", "intent": { "chain_id", "recipient", "min_amount_out", ... } }'
 };
 
 // The list of checks a run will make, in input order, capped.
@@ -36,7 +64,7 @@ export function planChecks(input = {}) {
   const out = [];
   for (const [field, spec] of Object.entries(CHECKS)) {
     for (const raw of Array.isArray(input[field]) ? input[field] : []) {
-      if (typeof raw !== 'string') continue;
+      if (typeof raw !== 'string' && !(spec.objects && raw && typeof raw === 'object')) continue;
       out.push({ field, tool: spec.tool, target: spec.label(raw), arguments: spec.args(raw) });
       if (out.length >= MAX_CHECKS_PER_RUN) return out;
     }
@@ -66,6 +94,10 @@ export function summarise(tool, r) {
       const kev = r.cisa_kev && r.cisa_kev.is_known_exploited;
       const cv = r.nvd && r.nvd.cvss_v3_score != null ? `CVSS ${r.nvd.cvss_v3_score}${r.nvd.severity ? ` ${r.nvd.severity}` : ''}` : null;
       return { verdict: kev ? 'known_exploited' : (r.nvd?.severity || null), summary: [cv, kev ? 'on the known exploited list' : null].filter(Boolean).join(', ') || (r.nvd?.description || '').slice(0, 160) || null };
+    }
+    case 'check_swap_intent': {
+      const codes = [...new Set((Array.isArray(r.reasons) ? r.reasons : []).map((x) => x && x.code).filter(Boolean))];
+      return { verdict: r.verdict ?? null, summary: r.verdict === 'matches_intent' ? 'Matches the owner\'s instructions on every field checked' : (codes.length ? codes.slice(0, 3).join(', ') : (r.summary || null)) };
     }
     default:
       return { verdict: null, summary: null };
