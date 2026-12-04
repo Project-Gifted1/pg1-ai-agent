@@ -126,11 +126,19 @@ export function approvalCard(r) {
   const a = r.approval && typeof r.approval === 'object' ? r.approval : {};
   return { id: r.id, at: r.at, type: r.type, label: ACTION_TYPES[r.type] || r.type, title: String(a.title || r.result || '').slice(0, 200), detail: String(a.detail || '').slice(0, 400), kind: ['sql_proposal', 'promote'].includes(a.kind) ? a.kind : 'other', sql: a.kind === 'sql_proposal' ? String(a.sql || '').slice(0, 1500) : null, link: r.link || null };
 }
+// A report item (operator task) as an approval card: decided with task_decide.
+export function taskApprovalCard(t) {
+  const a = t.approval && typeof t.approval === 'object' ? t.approval : {};
+  return { id: t.id, at: t.approval_requested_at || t.created_at || null, source: 'task', kind: 'task', label: 'Report item', title: String(t.title || '').slice(0, 200), detail: String(a.reason || t.detail || '').slice(0, 400), approvable: a.approvable !== false, sql: null, link: null };
+}
 async function autonomousOp(body, res, store, opStore = null) {
   if (body.op === 'auto_state') {
     const state = await store.getState();
     const today = state.error ? { count: 0, pendingApprovals: 0, costUsd: 0 } : await todaySummary(store);
-    return res.status(200).json({ ok: true, autonomous: { enabled: state.enabled === true, available: !state.error, todayCount: today.count, pendingApprovals: today.pendingApprovals, costUsd: Math.round(today.costUsd * 100) / 100, changedBy: state.changed_by, changedAt: state.changed_at, reason: state.reason, maxPerHour: state.max_actions_per_hour, dailyBudgetUsd: Number(state.daily_budget_usd) || 0 } });
+    // Report items (operator tasks) waiting for a decision count too, so the
+    // header shows them even after the chat that carried the report was cleared.
+    const taskWaiting = opStore ? (await opStore.listTasks({ statuses: ['needs_approval'], limit: 50 }).catch(() => [])).length : 0;
+    return res.status(200).json({ ok: true, autonomous: { enabled: state.enabled === true, available: !state.error, todayCount: today.count, pendingApprovals: today.pendingApprovals + taskWaiting, costUsd: Math.round(today.costUsd * 100) / 100, changedBy: state.changed_by, changedAt: state.changed_at, reason: state.reason, maxPerHour: state.max_actions_per_hour, dailyBudgetUsd: Number(state.daily_budget_usd) || 0 } });
   }
   if (body.op === 'auto_set') {
     if (typeof body.enabled !== 'boolean') return res.status(400).json({ error: 'bad_request', message: 'enabled must be true or false' });
@@ -141,7 +149,10 @@ async function autonomousOp(body, res, store, opStore = null) {
   }
   if (body.op === 'auto_approvals') {
     const rows = await store.listActions({ statuses: ['needs_approval'], limit: 20 });
-    return res.status(200).json({ ok: true, approvals: rows.map(approvalCard) });
+    // Report items waiting for a decision live on the server, not in the chat:
+    // listed here too, so clearing the chat never loses them.
+    const tasks = opStore ? await opStore.listTasks({ statuses: ['needs_approval'], limit: 20 }).catch(() => []) : [];
+    return res.status(200).json({ ok: true, approvals: [...tasks.map(taskApprovalCard), ...rows.map(approvalCard)] });
   }
   if (body.op === 'auto_decide') {
     const id = typeof body.id === 'string' ? body.id.trim() : '';
