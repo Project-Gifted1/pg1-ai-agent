@@ -199,7 +199,7 @@ async function autonomousOp(body, res, store, opStore = null) {
       let t = await opStore.getTask(id).catch(() => null);
       if (!t) continue;
       if (t.kind === 'listing' && t.status === 'approved') { const r = await refreshPublishRun({ task: t, gh, opStore }).catch(() => null); if (r) t = { ...t, ...r }; }
-      items.push({ id: t.id, status: t.status, detail: String(t.detail || '').slice(0, 300), run_url: (t.approval && t.approval.run && t.approval.run.url) || null });
+      items.push({ id: t.id, status: t.status, detail: String(t.detail || '').slice(0, 300), run_url: (t.approval && t.approval.run && t.approval.run.url) || null, pr_number: Number.isInteger(Number(t.pr_number)) && t.pr_number != null ? Number(t.pr_number) : null, pr_url: typeof t.pr_url === 'string' ? t.pr_url : null, decided_at: t.decided_at || null });
     }
     return res.status(200).json({ ok: true, items });
   }

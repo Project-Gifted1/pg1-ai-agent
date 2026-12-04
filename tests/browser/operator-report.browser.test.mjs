@@ -156,11 +156,25 @@ test('the daily report arrives as a card with Approve / Decline on each waiting 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS_DIR, 'operator-report-412-dark.png'), fullPage: false });
 
-  await items.nth(0).locator('.report-approve').click();
-  await page.waitForFunction(() => /Approved: PG1 started publish-mcp\.yml/.test(document.querySelector('.report-approval').innerText));
-  assert.equal(await items.nth(0).locator('.report-approve').isDisabled(), true);
-  await items.nth(2).locator('.report-decline').click();
-  await page.waitForFunction(() => /Declined\. Nothing was changed\./.test(document.querySelectorAll('.report-approval')[2].innerText));
+  const byId = (id) => card.locator(`.report-approval[data-id="${id}"]`);
+  const first = byId('11111111-1111-4111-8111-111111111111');
+  const third = byId('33333333-3333-4333-8333-333333333333');
+  await first.locator('.report-approve').click();
+  await page.waitForFunction(() => /Approved: PG1 started publish-mcp\.yml/.test((document.querySelector('.report-approval[data-id="11111111-1111-4111-8111-111111111111"]') || {}).textContent || ''));
+  // Issue #465: the buttons give way to a status pill and the card moves to Handled today.
+  assert.equal(await first.locator('button').count(), 0, 'no greyed-out buttons left behind');
+  assert.match(await first.locator('.report-approval-status').textContent(), /^✓ Approved \d{1,2}:\d{2}/);
+  assert.equal(await card.locator('.report-handled-list .report-approval').count(), 1);
+  assert.equal(await card.locator('.report-handled-n').textContent(), '1');
+  assert.equal(await card.locator('.report-approvals .report-approval').count(), 2);
+  assert.match(await card.locator('.report-live').textContent(), /Approved/);
+  await third.locator('.report-decline').click();
+  await page.waitForFunction(() => /Declined\. Nothing was changed\./.test((document.querySelector('.report-approval[data-id="33333333-3333-4333-8333-333333333333"]') || {}).textContent || ''));
+  assert.match(await third.locator('.report-approval-status').textContent(), /^✕ Declined \d{1,2}:\d{2}/);
+  assert.equal(await card.locator('.report-handled-n').textContent(), '2');
+  assert.equal(await card.locator('.report-approvals .report-approval').count(), 1, 'only the undecided item is still waiting');
+  await card.locator('.report-handled > summary').click();
+  await page.screenshot({ path: join(SHOTS_DIR, 'operator-report-412-dark-handled.png'), fullPage: false });
   assert.deepEqual(log.decisions, [
     { id: '11111111-1111-4111-8111-111111111111', source: 'task', decision: 'approve' },
     { id: '33333333-3333-4333-8333-333333333333', source: 'action', decision: 'decline' }
