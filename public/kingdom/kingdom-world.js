@@ -510,7 +510,9 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     concrete: std(0x575b62, { roughness: 0.9 }),
     stone: std(0x8a8378, { roughness: 0.92 }),
     plaza: std(0x8f9298, { roughness: 0.8 }),
-    asphalt: std(0x24272c, { roughness: 0.95 }),
+    asphalt: std(0x1f2124, { roughness: 0.95 }),
+    // Pavements along every road: light, warm concrete with a kerb edge.
+    sidewalk: std(0xd6d0c4, { roughness: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     grass: std(0x2e4a2a, { roughness: 1 }),
     leaf: std(0x2f5a32, { roughness: 0.9 }),
     trunk: std(0x4a3a2c, { roughness: 1 }),
@@ -550,7 +552,10 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // Past the modelled city (the reel's asphalt): the suburbs go on to the
   // horizon at night, a street grid every 90 m with a lamp every 24 m and
   // windows as small warm points, fading in from 700 to 1500 m out.
+  // The blocks between the streets: warm paving, lighter than the asphalt and
+  // nothing like the river's blue, so streets never read as flooded.
   const groundMat = mats.concrete.clone();
+  groundMat.color.set(0x87827a);
   const groundU = { uDark: { value: 0 } };
   groundMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, groundU);
@@ -647,6 +652,24 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     }
     const z = k * GRID - 40;
     if (!inRiver(z)) { const ew = named(new THREE.Mesh(new THREE.PlaneGeometry(9000, ROAD_W), mats.asphalt), 'road'); ew.rotation.x = -Math.PI / 2; ew.position.set(0, 0.03, z); root.add(ew); }
+  }
+  // Pavements: a 4 m strip of light concrete on both sides of every road,
+  // 15 cm high (the kerb reads in the low sun), one instanced mesh (one draw
+  // call). Under the asphalt at crossings, so junctions stay road.
+  {
+    const SW = 4; const strips = [];
+    for (let k = -12; k <= 12; k++) {
+      for (const [len, cz] of [[4500 + RIVER.z - RIVER.half, (RIVER.z - RIVER.half - 4500) / 2], [4500 - RIVER.z - RIVER.half, (RIVER.z + RIVER.half + 4500) / 2]]) {
+        for (const side of [-1, 1]) strips.push([k * GRID + side * (ROAD_W / 2 + SW / 2), cz, SW, len]);
+      }
+      const z = k * GRID - 40;
+      if (!inRiver(z)) for (const side of [-1, 1]) { const zz = z + side * (ROAD_W / 2 + SW / 2); if (!inRiver(zz)) strips.push([0, zz, 9000, SW]); }
+    }
+    const walks = named(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.15, 1), mats.sidewalk, strips.length), 'sidewalks');
+    strips.forEach(([x, z, w, d], i) => set(walks, i, x, -0.05, z, w, 1, d));
+    walks.instanceMatrix.needsUpdate = true;
+    walks.receiveShadow = !!settings.shadows;
+    root.add(walks);
   }
   // Road paint as the reel's (pg1_filler.lane_markings): on every road a
   // dashed centre line (3 m on, 6 m off) and solid edge lines 0.7 m in from
