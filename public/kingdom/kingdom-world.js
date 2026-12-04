@@ -510,10 +510,12 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     concrete: std(0x575b62, { roughness: 0.9 }),
     stone: std(0x8a8378, { roughness: 0.92 }),
     plaza: std(0x8f9298, { roughness: 0.8 }),
-    asphalt: std(0x1f2124, { roughness: 0.95 }),
+    asphalt: std(0x1f2124, { roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     // Pavements along every road: light, warm concrete with a kerb edge.
     sidewalk: std(0xd6d0c4, { roughness: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
-    grass: std(0x2e4a2a, { roughness: 1 }),
+    grass: std(0x4c7a3a, { roughness: 1 }),
+    // Grass verges along the river banks: a little lighter, mown.
+    verge: std(0x5a8a44, { roughness: 1 }),
     leaf: std(0x2f5a32, { roughness: 0.9 }),
     trunk: std(0x4a3a2c, { roughness: 1 }),
     steel: std(0xd8dde3, { roughness: 0.3, metalness: phone ? 0.3 : 0.85 }),
@@ -527,7 +529,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     aircraft: new THREE.MeshBasicMaterial({ color: 0xff6a1a }),
     marking: new THREE.MeshBasicMaterial({ color: 0xcfcab8 }),
     // Road paint (the reel's: a light, matt paint lit by the street lights).
-    lanePaint: new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.55, 0.54, 0.5), roughness: 0.55, emissive: new THREE.Color().setRGB(0.55, 0.54, 0.5), emissiveIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    lanePaint: new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.55, 0.54, 0.5), roughness: 0.55, emissive: new THREE.Color().setRGB(0.55, 0.54, 0.5), emissiveIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     barrier: new THREE.MeshBasicMaterial({ color: 0xfff1b8, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
   };
   // The phone tiers have no sky-light pass: a small baked sky for the glass.
@@ -691,7 +693,10 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const lots = [];
   const nearN = legacy ? 110 : phone ? 140 : 240; const midN = legacy ? 60 : phone ? 90 : 200; const farN = legacy ? 160 : phone ? 380 : 1300;
   const offRoad = (v, w, shift = 0) => { const m = ((((v + shift) % GRID) + GRID) % GRID); return m > ROAD_W / 2 + w / 2 + 2 && m < GRID - ROAD_W / 2 - w / 2 - 2; };
-  const parks = [[-240, -200, 60], [300, -360, 70], [-420, 260, 60], [480, 300, 55]];
+  // Parks and green squares (centre x, z, radius in m): the four first ones,
+  // and more across the blocks so the city reads green from above.
+  const parks = [[-240, -200, 60], [300, -360, 70], [-420, 260, 60], [480, 300, 55],
+    [-80, -440, 58], [560, -120, 56], [-560, -120, 58], [-240, 440, 62], [240, 440, 58], [-400, -440, 60], [560, -440, 56], [-720, 280, 60], [720, 280, 58]];
   const inPark = (x, z, w) => parks.some(([px, pz, pr]) => Math.hypot(x - px, z - pz) < pr + w);
   const tryLot = (l) => {
     const big = Math.max(l.w, l.d);
@@ -896,11 +901,32 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   }
 
   // --- parks and trees ---
-  for (const [px, pz, pr] of parks) { const g = named(new THREE.Mesh(new THREE.CircleGeometry(pr, 32), mats.grass), 'park'); g.rotation.x = -Math.PI / 2; g.position.set(px, 0.08, pz); root.add(g); }
+  // All the parks in one instanced mesh (one draw call however many there are).
+  { const g = named(new THREE.InstancedMesh(new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2), mats.grass, parks.length), 'parks');
+    parks.forEach(([px, pz, pr], i) => set(g, i, px, 0.08, pz, pr, 1, pr)); g.instanceMatrix.needsUpdate = true; g.receiveShadow = !!settings.shadows; root.add(g); }
+  // Green verges on both river banks, 16 m wide, under the roads that meet the
+  // embankment (one instanced mesh, one draw call).
+  { const v = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.verge, 2), 'river-verges');
+    [-1, 1].forEach((side, i) => set(v, i, 0, 0.02, RIVER.z + side * (RIVER.half + 8), 3000, 1, 16)); v.instanceMatrix.needsUpdate = true; v.receiveShadow = !!settings.shadows; root.add(v); }
   const treeSpots = [];
   { const tr = rng(17); for (const [px, pz, pr] of parks) for (let i = 0; i < (phone ? 14 : 30); i++) { const a = tr() * Math.PI * 2; const d = Math.sqrt(tr()) * pr * 0.9; treeSpots.push([px + Math.cos(a) * d, pz + Math.sin(a) * d]); }
     for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2; treeSpots.push([Math.cos(a) * (PLAZA_R - 6), Math.sin(a) * (PLAZA_R - 6)]); }
-    for (let x = -600; x <= 600; x += 22) for (const side of [-1, 1]) if (tr() < 0.8) treeSpots.push([x, RIVER.z + side * (RIVER.half + 6)]); }
+    for (let x = -600; x <= 600; x += 22) for (const side of [-1, 1]) if (tr() < 0.8) treeSpots.push([x, RIVER.z + side * (RIVER.half + 6)]);
+    // Street trees on the pavements of the avenues and streets around the
+    // tower (none at junctions or on the plaza), fewer on the phone tiers.
+    const step = legacy ? 0 : phone ? 30 : 20; const reach = 720;
+    const nearJunction = (v, off) => { const m = ((((v + off) % GRID) + GRID) % GRID); return m < ROAD_W / 2 + 6 || m > GRID - ROAD_W / 2 - 6; };
+    if (step) {
+      for (const ax of [-320, -160, 160, 320]) for (let z = -reach; z <= reach; z += step) for (const side of [-1, 1]) {
+        if (Math.abs(z - RIVER.z) < RIVER.half + 4 || nearJunction(z, 40)) continue;
+        if (tr() < 0.85) treeSpots.push([ax + side * 9.5, z]);
+      }
+      for (const sz of [-200, -40, 280, 440]) for (let x = -reach; x <= reach; x += step) for (const side of [-1, 1]) {
+        const z = sz + side * 9.5;
+        if (Math.abs(z - RIVER.z) < RIVER.half + 4 || nearJunction(x, 0) || Math.hypot(x, z) < PLAZA_R + 12) continue;
+        if (tr() < 0.85) treeSpots.push([x, z]);
+      }
+    } }
   const trunks = named(new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 3, 6), mats.trunk, treeSpots.length), 'tree-trunks');
   // The crowns sway with the real wind (a vertex offset, no extra draw call).
   mats.leaf.onBeforeCompile = (sh) => {
@@ -1239,7 +1265,9 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   root.add(fog);
 
   // --- light ---
-  const hemi = new THREE.HemisphereLight(0x8fa6d6, 0x2a2420, 0.5);
+  // Sky light: a little less blue, and the bounce from the ground warmer and
+  // greener (paving and parks), so a grey day does not wash the city blue.
+  const hemi = new THREE.HemisphereLight(0x9fb0cf, 0x3a3a2a, 0.5);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffc890, 2.2);
   if (settings.shadows) {
