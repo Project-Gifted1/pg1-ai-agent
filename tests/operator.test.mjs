@@ -430,6 +430,18 @@ test('approvals from the report: Approve runs the APPROVAL action, Decline chang
   const r2 = await decideTask({ id: pr.id.slice(0, 8), decision: 'approve', actor: 'operator', opStore, env: ENV, audit: {}, mergeApproved: async (t) => { merged.push(t.pr_number); return { ok: true }; } });
   assert.deepEqual(merged, [77]);
   assert.match(r2.message, /merged PR #77; PG1 is watching the production deploy/);
+  // A price for a PROPOSED tool (opportunity scan): no lab run, the price is recorded.
+  const labs = [];
+  const pp = await opStore.addTask({ finding_key: 'pp', kind: 'pricing', title: 'Price for the proposal "check_mcp_server_reputation"', evidence: { opportunity_id: 'opp-1', price_usd: 0.005, run_cost_per_call_usd: 0.002 }, status: 'needs_approval', approval: { action: 'pricing:change', approvable: true, proposal: true, pricing: { price_usd: 0.005 } } });
+  const rp = await decideTask({ id: pp.id, decision: 'approve', actor: 'operator', opStore, env: ENV, audit: {}, startLab: async (x) => { labs.push(x); return { ok: true, id: 'lab1' }; } });
+  assert.deepEqual(labs, [], 'no lab run for a tool that does not exist yet');
+  assert.equal(pp.status, 'done');
+  assert.match(rp.message, /^Approved: Price 0\.005 USD recorded for the proposed tool; it applies when the tool is built\. No code was changed\.$/);
+  // An existing price still goes to the lab.
+  const pe = await opStore.addTask({ finding_key: 'pe', kind: 'pricing', title: 'Review the price', evidence: { payment_requests: 30 }, status: 'needs_approval', approval: { action: 'pricing:change', approvable: true, pricing: { price_usd: 0.02 } } });
+  await decideTask({ id: pe.id, decision: 'approve', actor: 'operator', opStore, env: ENV, audit: {}, startLab: async (x) => { labs.push(x); return { ok: true, id: 'lab2' }; } });
+  assert.equal(labs.length, 1);
+  assert.equal(pe.status, 'lab_running');
   // Decline.
   const p3 = await opStore.addTask({ finding_key: 'p', kind: 'pricing', title: 'Price', status: 'needs_approval', approval: { action: 'pricing:change', approvable: true, pricing: { price_usd: 0.02 } } });
   assert.equal((await decideTask({ id: p3.id, decision: 'decline', actor: 'operator', opStore, env: ENV, audit: {} })).decision, 'declined');
