@@ -39,7 +39,9 @@ function startStubServer() {
   const log = { ops: [], prompts: [], acks: [], missing: [] };
   const cards = [
     { id: '11111111-1111-4111-8111-111111111111', kind: 'sql_proposal', label: 'Feed guardian', title: 'Remove 2 placeholder indicator rows from the feed', detail: 'Dry run only: PG1 never changes data.', sql: "delete from public.threat_ioc_telemetry where value ~* 'example\\.com';" },
-    { id: '22222222-2222-4222-8222-222222222222', kind: 'promote', label: 'Lab autopilot', title: 'Promote lab e2e2e2e2: a skill', detail: 'It passed its gate.', sql: null }
+    { id: '22222222-2222-4222-8222-222222222222', kind: 'promote', label: 'Lab autopilot', title: 'Promote lab e2e2e2e2: a skill', detail: 'It passed its gate.', sql: null },
+    // A report item: still reachable here after the chat that carried the report was cleared.
+    { id: '44444444-4444-4444-8444-444444444444', source: 'task', kind: 'task', label: 'Report item', title: 'Price for the proposal "verify_agent_card_authenticity"', detail: 'Price 0.003 USD: meets the 1.5x worst-case cost rule.', approvable: true, sql: null }
   ];
   let briefingShown = false;
   const server = http.createServer((req, res) => {
@@ -69,6 +71,12 @@ function startStubServer() {
             const c = cards.splice(i, 1)[0];
             if (c.kind === 'promote' && parsed.decision === 'approve') return json(200, { ok: true, decision: 'approved', command: '/lab report e2e2e2e2', message: "Opening the lab's own approval in chat." });
             return json(200, { ok: true, decision: parsed.decision === 'approve' ? 'approved' : 'rejected', message: parsed.decision === 'approve' ? 'Recorded. PG1 changes no data: run the SQL yourself in the Supabase SQL editor.' : 'Rejected. Nothing was changed.' });
+          }
+          if (parsed.op === 'task_decide') {
+            log.taskDecisions = (log.taskDecisions || []).concat([[parsed.id, parsed.source, parsed.decision]]);
+            const i = cards.findIndex((c) => c.id === parsed.id);
+            cards.splice(i, 1);
+            return json(200, { ok: true, decision: parsed.decision === 'approve' ? 'approved' : 'declined', message: parsed.decision === 'approve' ? 'Approved.' : 'Declined. Nothing was changed.' });
           }
           if (parsed.op === 'auto_log') return json(200, { ok: true, actions: [] });
           if (parsed.op === 'auto_inbox') return json(200, { ok: true, reports: briefingShown ? [] : [{ id: '33333333-3333-4333-8333-333333333333', at: new Date().toISOString(), title: 'PG1 daily briefing', body: 'PG1 daily briefing · 2026-10-17\nAutonomous mode: ON. 4 actions today: 4 done.' }] });
@@ -115,7 +123,7 @@ test('Autonomous mode: approval cards with Approve / Reject, and the daily brief
   // The briefing, once.
   const briefing = page.locator('#chat-container .is-report', { hasText: 'PG1 daily briefing' });
   await briefing.first().waitFor();
-  await page.waitForFunction(() => document.getElementById('auto-count').dataset.approvals === '2');
+  await page.waitForFunction(() => document.getElementById('auto-count').dataset.approvals === '3');
   assert.deepEqual(log.acks, ['33333333-3333-4333-8333-333333333333']);
   await page.evaluate(() => refreshAutonomous());
   await page.waitForTimeout(300);
@@ -124,11 +132,16 @@ test('Autonomous mode: approval cards with Approve / Reject, and the daily brief
   // The cards, on top of the timeline.
   await page.click('#auto-count');
   await page.locator('#auto-modal').waitFor({ state: 'visible' });
-  await page.waitForFunction(() => document.querySelectorAll('#auto-approvals .auto-card').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('#auto-approvals .auto-card').length === 3);
   const sqlCard = page.locator('#auto-approvals .auto-card').first();
   assert.match(await sqlCard.locator('pre').innerText(), /^delete from public\.threat_ioc_telemetry/);
   mkdirSync(SHOTS_DIR, { recursive: true });
   await page.screenshot({ path: join(SHOTS_DIR, 'autonomous-approvals-412-dark.png') });
+  const taskCard = page.locator('#auto-approvals .auto-card[data-source="task"]');
+  assert.match(await taskCard.innerText(), /From a report[\s\S]*verify_agent_card_authenticity/);
+  await taskCard.locator('button[data-decision="decline"]').click();
+  await page.waitForFunction(() => /Declined\. Nothing was changed\./.test(document.querySelector('#auto-approvals .auto-card[data-source="task"]').innerText));
+  assert.deepEqual(log.taskDecisions, [['44444444-4444-4444-8444-444444444444', 'task', 'decline']]);
   await sqlCard.locator('button[data-decision="approve"]').click();
   await page.waitForFunction(() => /PG1 changes no data/.test(document.querySelector('#auto-approvals .auto-card').innerText));
   // A promotion: approving opens the lab's own approval in chat.

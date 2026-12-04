@@ -128,6 +128,23 @@ test('approval cards: operator only; approving applies nothing; a promotion hand
   assert.deepEqual((await rows(db, 'select status from pg1_autonomous_actions order by at')).map((r) => r.status), ['approved', 'approved']);
 });
 
+test('report items waiting for a decision are listed with the approval cards and counted in the header, so clearing the chat never loses them', async () => {
+  const db = await makeDb(['20261028120000_pg1_watches.sql', '20261104120000_pg1_autonomous.sql', '20261105120000_pg1_missions.sql', '20261113120000_pg1_operator.sql']);
+  globalThis.fetch = pgRest(db, { passthrough: async () => null });
+  const { createOperatorStore } = await import('../lib/operator/store.mjs');
+  const opStore = createOperatorStore({ supUrl: SUP, supKey: 'service-role-auto' });
+  const t = await opStore.addTask({ finding_key: 'pricing:proposal:x', kind: 'pricing', title: 'Price for the proposal "verify_agent_card_authenticity"', evidence: { opportunity_id: 'x', price_usd: 0.003 }, status: 'needs_approval', approval: { action: 'pricing:change', approvable: true, reason: 'Price 0.003 USD: meets the 1.5x worst-case cost rule.' } });
+  await opStore.addTask({ finding_key: 'done', kind: 'pricing', title: 'Decided already', status: 'declined' });
+  const list = (await api({ op: 'auto_approvals' })).jsonBody.approvals;
+  assert.equal(list.length, 1, 'only items still waiting');
+  assert.deepEqual([list[0].id, list[0].source, list[0].approvable], [t.id, 'task', true]);
+  assert.match(list[0].detail, /meets the 1\.5x worst-case cost rule/);
+  assert.equal((await api({ op: 'auto_state' })).jsonBody.autonomous.pendingApprovals, 1, 'counted in the header');
+  const d = await api({ op: 'task_decide', id: t.id, source: 'task', decision: 'decline' });
+  assert.equal(d.jsonBody.decision, 'declined');
+  assert.equal((await api({ op: 'auto_approvals' })).jsonBody.approvals.length, 0);
+});
+
 test('the daily briefing reaches the chat once', async () => {
   const { store } = await world();
   await store.insertAction({ type: 'daily_briefing', status: 'done', result: 'summary', body: 'PG1 daily briefing · 2026-10-17\nAutonomous mode: ON.' });

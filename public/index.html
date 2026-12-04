@@ -657,6 +657,9 @@
     .auto-card-actions button { min-height: 36px; padding: 0 14px; border-radius: var(--r-full); border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: 600 0.8rem/1 var(--font-sans, inherit); cursor: pointer; }
     .auto-card-actions button[data-decision="approve"] { background: var(--gold-fill); border-color: var(--gold-fill); color: #0a0a0b; }
     .auto-card-actions button:disabled { opacity: 0.5; cursor: default; }
+    .auto-approvals-h { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+    .auto-card-kind { font-size: var(--fs-xs); color: var(--gold); font-weight: 600; margin-bottom: 2px; }
+    .auto-card-note { font-size: var(--fs-xs); color: var(--text-3); align-self: center; }
     .auto-count[data-approvals]:not([data-approvals="0"])::after { content: attr(data-approvals); display: inline-block; margin-left: 4px; min-width: 16px; padding: 0 4px; border-radius: var(--r-full); background: var(--gold-fill); color: #0a0a0b; font-size: 0.62rem; line-height: 16px; }
     @media (prefers-reduced-motion: reduce) { .auto-toggle[aria-checked="true"] .auto-dot { animation: none; } }
     /* save: outline bookmark; once the chat is saved, a filled gold one */
@@ -3892,7 +3895,9 @@
       btn.setAttribute('aria-checked', on ? 'true' : 'false');
       word.textContent = on ? 'AUTO ON' : 'AUTO OFF';
       const n = Number(autoState.todayCount) || 0;
-      count.hidden = !on;
+      // Shown while ON, and whenever something waits for a decision (even OFF),
+      // so a waiting approval is always one tap away.
+      count.hidden = !on && !(Number(autoState.pendingApprovals) > 0);
       count.textContent = String(n);
       count.dataset.approvals = String(Number(autoState.pendingApprovals) || 0);
       count.setAttribute('aria-label', `Autonomous actions today: ${n}${autoState.pendingApprovals ? `, ${autoState.pendingApprovals} waiting for approval` : ''}. Open the timeline`);
@@ -3962,11 +3967,16 @@
         list.innerHTML = '<li class="auto-empty">The timeline could not be loaded right now.</li>';
       }
     }
+    // Cards waiting for the operator: autonomous actions and report items
+    // (source 'task'). Both live on the server, so clearing the chat never
+    // loses one: they are always here, behind the header count.
     function autoApprovalHtml(c) {
-      return `<section class="auto-card" data-id="${escapeHTML(String(c.id))}"><h3>${escapeHTML(String(c.title || c.label || 'Proposal'))}</h3>`
+      const task = c.source === 'task';
+      const approve = task && c.approvable === false ? '<span class="auto-card-note">Cannot be approved as it stands</span>' : '<button type="button" data-decision="approve" onclick="decideAutoCard(this)">Approve</button>';
+      return `<section class="auto-card" data-id="${escapeHTML(String(c.id))}" data-source="${task ? 'task' : 'action'}">${task ? '<div class="auto-card-kind">From a report</div>' : ''}<h3>${escapeHTML(String(c.title || c.label || 'Proposal'))}</h3>`
         + (c.detail ? `<p>${escapeHTML(String(c.detail))}</p>` : '')
         + (c.sql ? `<pre>${escapeHTML(String(c.sql))}</pre>` : '')
-        + `<div class="auto-card-actions"><button type="button" data-decision="approve" onclick="decideAutoCard(this)">Approve</button><button type="button" data-decision="reject" onclick="decideAutoCard(this)">Reject</button></div></section>`;
+        + `<div class="auto-card-actions">${approve}<button type="button" data-decision="${task ? 'decline' : 'reject'}" onclick="decideAutoCard(this)">${task ? 'Decline' : 'Reject'}</button></div></section>`;
     }
     async function loadAutoApprovals() {
       const box = document.getElementById('auto-approvals');
@@ -3974,7 +3984,7 @@
       try {
         const data = await watchesRequest({ op: 'auto_approvals' });
         const cards = data && Array.isArray(data.approvals) ? data.approvals : [];
-        box.innerHTML = cards.map(autoApprovalHtml).join('');
+        box.innerHTML = cards.length ? '<h3 class="auto-approvals-h">Waiting for your approval</h3>' + cards.map(autoApprovalHtml).join('') : '';
       } catch (e) { box.innerHTML = ''; }
     }
     async function decideAutoCard(btn) {
@@ -3982,7 +3992,9 @@
       if (!card) return;
       card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       try {
-        const data = await watchesRequest({ op: 'auto_decide', id: card.dataset.id, decision: btn.dataset.decision });
+        const task = card.dataset.source === 'task';
+        const data = await watchesRequest(task ? { op: 'task_decide', id: card.dataset.id, source: 'task', decision: btn.dataset.decision === 'approve' ? 'approve' : 'decline' } : { op: 'auto_decide', id: card.dataset.id, decision: btn.dataset.decision });
+        if (data && data.ok === false) throw new Error(data.message || 'That decision could not be saved right now.');
         card.querySelector('.auto-card-actions').outerHTML = `<p>${escapeHTML(String((data && data.message) || 'Recorded.'))}</p>`;
         refreshAutonomous();
         // A promotion: the lab's own approval, in the operator's own chat.
