@@ -3,14 +3,15 @@
 //   POST /api/preflight  { action, target, chain?, ecosystem? }
 //   GET  /api/preflight?action=...&target=...
 //
-// Paid like the other paid tools: 0.01 USD via x402 (PAYMENT-SIGNATURE),
-// a Gumroad licence key (X-API-KEY), or the shared 5/day free tier first.
+// Paid: 0.006 USD via x402 (PAYMENT-SIGNATURE; lib/preflight.mjs
+// PREFLIGHT_PRICE), a licence key (X-API-KEY), or the shared 5/day free
+// tier first.
 // An unpaid call gets 402 with the PAYMENT-REQUIRED header and the payment
 // request as the body. A paid result carries a top-level `signature`
 // (lib/signing.mjs); x402 settles only after the checks ran.
 
 import crypto from 'node:crypto';
-import { resolvePaidAccess, STANDARD_TOOL_HANDLERS, recordToolError, requestCallerHash } from './mcp.mjs';
+import { resolvePaidAccess, STANDARD_TOOL_HANDLERS, recordToolError, requestCallerHash, x402PriceForTool } from './mcp.mjs';
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from '@x402/core/http';
 import { getRequestIdentifier, setFreeTierHeaders } from '../lib/freeTier.mjs';
 import { PREFLIGHT_TOOL } from '../lib/preflight.mjs';
@@ -18,7 +19,7 @@ import { signResult, addJwksLink } from '../lib/signing.mjs';
 import { recordTelemetry } from '../lib/telemetry.mjs';
 import { requestCountry, recordDefenseEvent } from '../lib/defenseEvents.mjs';
 import { callerKindOf } from '../lib/ownTraffic.mjs';
-import { X402_PRICE, x402PriceUsd } from '../lib/x402Config.mjs';
+import { x402PriceUsd } from '../lib/x402Config.mjs';
 import { queryOf } from '../lib/requestQuery.mjs';
 
 export const config = { maxDuration: 20 };
@@ -58,7 +59,7 @@ export function makePaidRestHandler({ tool, endpoint, argsFrom, usage }) {
     try {
       const licenseKey = req.headers['x-api-key'];
       const identifier = getRequestIdentifier(req);
-      const gate = await resolvePaidAccess(req, { licenseKey, identifier, endpoint });
+      const gate = await resolvePaidAccess(req, { licenseKey, identifier, endpoint, price: x402PriceForTool(tool) });
       telemetry.paymentType = !gate.authorized ? 'none' : gate.settle ? 'x402' : gate.consumeFreeTier ? 'free_tier' : 'license';
       if (gate.licenseUnavailable) {
         res.setHeader('Retry-After', '5');
@@ -98,7 +99,7 @@ export function makePaidRestHandler({ tool, endpoint, argsFrom, usage }) {
         let settled = null;
         try { settled = await gate.settle(); } catch (e) { settled = null; }
         const ok = !!(settled && settled.success);
-        recordTelemetry({ eventType: 'settlement', endpoint, toolName: tool, paymentType: 'x402', status: ok ? 'settled' : 'failed', latencyMs: Date.now() - startedAt, callerHash: requestCallerHash(req), countryCode: requestCountry(req), callerKind: callerKindOf(req), amountUsd: ok ? x402PriceUsd(X402_PRICE) : null });
+        recordTelemetry({ eventType: 'settlement', endpoint, toolName: tool, paymentType: 'x402', status: ok ? 'settled' : 'failed', latencyMs: Date.now() - startedAt, callerHash: requestCallerHash(req), countryCode: requestCountry(req), callerKind: callerKindOf(req), amountUsd: ok ? x402PriceUsd(x402PriceForTool(tool)) : null });
         if (!ok) {
           telemetry.status = 'settlement_failed';
           const paymentRequired = await gate.settlementFailurePaymentRequired((settled && (settled.errorMessage || settled.errorReason)) || 'Settlement failed');

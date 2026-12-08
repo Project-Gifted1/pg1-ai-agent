@@ -277,8 +277,14 @@ test('wallet age timeout: the function limit still leaves 10s+ of margin over th
 const TOOLS_SHA256 = '8aa92b46d372a310db550ad61c5fb743ab152b73dcd680f29fb736462db19889';
 const WALLET_AGE_TOOL_SHA256 = '16fafc99e96925c027cd660b9564e8fe5edffb5a512d504bf12bcc8cf312189d';
 
-test('wallet age timeout: MCP tool definitions are hash-identical to before', async () => {
-  const sha = (o) => crypto.createHash('sha256').update(JSON.stringify(o)).digest('hex');
+// 1.26.1: client-visible text names no payment provider ("Gumroad license"
+// became "PG1 license"). Mapping that wording back must give the pinned
+// hashes, so nothing else changed.
+const withProviderWording = (v) => JSON.parse(JSON.stringify(v).replace(/a PG1 license key in X-API-KEY\)/g, 'a Gumroad X-API-KEY license)').replace(/PG1 license (key|status)/g, 'Gumroad license $1'));
+
+test('wallet age timeout: MCP tool definitions are hash-identical to before (provider wording aside)', async () => {
+  const sha = (o) => crypto.createHash('sha256').update(JSON.stringify(withProviderWording(o))).digest('hex');
+  assert.doesNotMatch(JSON.stringify(TOOLS), /gumroad/i);
   // check_package (1.17.0) was added after this pin, at the end of the list.
   // Moved again by Phase 2's EPSS switch (the three CVE descriptions, see
   // tests/source-policy.test.mjs EPSS_DESCRIPTION_EDITS), and by the free

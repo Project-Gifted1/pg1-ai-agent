@@ -89,6 +89,7 @@ import {
   STANDARD_TOOL_HANDLERS,
   paidResponseOptions,
   resolvePaidAccess,
+  x402PriceForTool,
   handleUsageStatus,
   handleCheckWalletSanctions,
   enforceWalletSanctionsRateLimit,
@@ -129,7 +130,8 @@ import { formatFixIt, invalidInputMessage } from '../lib/invalidInput.mjs';
 import { ABUSEIPDB_KEY_HEADER, readCustomerKey } from '../lib/abuseIpdb.mjs';
 import { suggestToolName } from '../lib/toolNames.mjs';
 import { X402_PRICE, x402PriceUsd } from '../lib/x402Config.mjs';
-import { isMeteredTool, isPaidChecksOn, PAY_PER_CHECK_USD, limitLinks } from '../lib/plans.mjs';
+import { isMeteredTool, isPaidChecksOn, PAY_PER_CHECK_USD, limitLinks, PRICING_URL } from '../lib/plans.mjs';
+import { PREFLIGHT_PRICE, PREFLIGHT_TOOL } from '../lib/preflight.mjs';
 import { queryOf } from '../lib/requestQuery.mjs';
 
 // Generic (never vendor-named) `checks[].source` labels for the 6 skills
@@ -401,7 +403,7 @@ function paymentRequiredTask(skill, args, paymentRequired, version, inboundMessa
   const note = {
     payment_required: true,
     skill,
-    message: `${skill} is a paid skill and today's 5 free calls (shared across /api/mcp, /api/ioc and /api/a2a) are used up or were declined with X-Free-Tier: 0. Pay per call with x402 (the PaymentPayload in message.metadata["${X402_META.payload}"]) or send a Gumroad licence key in X-API-KEY.`
+    message: `${skill} is a paid skill and today's 5 free calls (shared across /api/mcp, /api/ioc and /api/a2a) are used up or were declined with X-Free-Tier: 0. Pay per call with x402 (the PaymentPayload in message.metadata["${X402_META.payload}"]) or send a PG1 licence key in the X-API-KEY header (${PRICING_URL}).`
   };
   // check_agent_message / check_repo_trap over the free limit (lib/plans.mjs):
   // their own message (the quota, its reset, /keys and /pricing) instead.
@@ -459,9 +461,9 @@ export function introText() {
   return [
     'PG1 Sovereign Threat Intelligence: threat intelligence and safety checks for AI agents.',
     `Free skills: ${A2A_FREE_SKILL_NAMES.join(', ')}.`,
-    `Paid skills (${x402PriceUsd(X402_PRICE)} USD per call after 5 free calls a day per caller): ${A2A_PAID_SKILL_NAMES.join(', ')}. Paid jobs: ${JOB_SKILL} (quoted first). Commissioned tools: ${FOUNDRY_SKILL}.`,
+    `Paid skills (${x402PriceUsd(X402_PRICE)} USD per call, ${PREFLIGHT_TOOL} ${x402PriceUsd(PREFLIGHT_PRICE)} USD, after 5 free calls a day per caller): ${A2A_PAID_SKILL_NAMES.join(', ')}. Paid jobs: ${JOB_SKILL} (quoted first). Commissioned tools: ${FOUNDRY_SKILL}.`,
     `To call a skill, send a DataPart {"skill": "<skill name>", "arguments": {...}}, e.g. {"skill": "check_domain_age", "arguments": {"domain": "example.com"}}.`,
-    `To pay: x402 v2 over the a2a-x402 extension (a paid skill called without payment answers with the x402 requirements; send the PaymentPayload in message.metadata["${X402_META.payload}"]), or a Gumroad licence key in X-API-KEY.`,
+    `To pay: x402 v2 over the a2a-x402 extension (a paid skill called without payment answers with the x402 requirements; send the PaymentPayload in message.metadata["${X402_META.payload}"]), or a PG1 licence key in the X-API-KEY header (${PRICING_URL}).`,
     'Agent card: https://pg1-ai-agent.vercel.app/.well-known/agent-card.json. Docs: https://pg1-ai-agent.vercel.app/docs/agents.'
   ].join('\n');
 }
@@ -505,6 +507,7 @@ function introTask(version, inboundMessage) {
     jobs: JOB_SKILL,
     commissioned_tools: FOUNDRY_SKILL,
     price_per_paid_call_usd: x402PriceUsd(X402_PRICE),
+    price_per_paid_call_usd_by_skill: Object.fromEntries(A2A_PAID_SKILL_NAMES.map((s) => [s, x402PriceUsd(x402PriceForTool(s))])),
     free_paid_calls_per_day: 5,
     payment: { x402: { extension: 'https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.1', payload_metadata_key: X402_META.payload }, licence_key_header: 'X-API-KEY' },
     call_example: { skill: 'check_domain_age', arguments: { domain: 'example.com' } },
@@ -989,7 +992,7 @@ export default async function handler(req, res) {
     let gate = null;
     if (A2A_PAID_SKILL_NAMES.includes(skill)) {
       const metaPayment = inboundMessage && inboundMessage.metadata && inboundMessage.metadata[X402_META.payload];
-      gate = await resolvePaidAccess(req, { licenseKey, identifier, payment: metaPayment || undefined, endpoint: '/api/a2a' });
+      gate = await resolvePaidAccess(req, { licenseKey, identifier, payment: metaPayment || undefined, endpoint: '/api/a2a', price: x402PriceForTool(skill) });
       skillTelemetry.paymentType = !gate.authorized ? 'none' : gate.settle ? 'x402' : gate.consumeFreeTier ? 'free_tier' : 'license';
       if (gate.licenseUnavailable) {
         res.setHeader('Retry-After', '5');
@@ -1096,7 +1099,7 @@ export default async function handler(req, res) {
         failure = 'Settlement failed: ' + e.message;
       }
       const ok = !!(settled && settled.success);
-      recordTelemetry({ eventType: 'settlement', endpoint: '/api/a2a', toolName: skill, paymentType: 'x402', status: ok ? 'settled' : 'failed', latencyMs: Date.now() - settleStartedAt, callerHash: requestCallerHash(req), countryCode: requestCountry(req), callerKind: callerKindOf(req), plan: skillTelemetry.plan, amountUsd: ok ? (checkGate ? PAY_PER_CHECK_USD : x402PriceUsd(X402_PRICE)) : null });
+      recordTelemetry({ eventType: 'settlement', endpoint: '/api/a2a', toolName: skill, paymentType: 'x402', status: ok ? 'settled' : 'failed', latencyMs: Date.now() - settleStartedAt, callerHash: requestCallerHash(req), countryCode: requestCountry(req), callerKind: callerKindOf(req), plan: skillTelemetry.plan, amountUsd: ok ? (checkGate ? PAY_PER_CHECK_USD : x402PriceUsd(x402PriceForTool(skill))) : null });
       if (!ok) {
         skillTelemetry.status = 'settlement_failed';
         const paymentRequired = await gate.settlementFailurePaymentRequired(failure);

@@ -283,10 +283,17 @@ test('rate-limit messages give the retry time only, never a licence-key pitch (A
   }
 });
 
-test('tool definitions are hash-identical to before the limit (name, description, schema)', () => {
+// 1.26.1: client-visible text names no payment provider ("Gumroad license"
+// became "PG1 license"). Mapping that wording back must give the pinned
+// hashes, so nothing else changed.
+const withProviderWording = (v) => JSON.parse(JSON.stringify(v).replace(/a PG1 license key in X-API-KEY\)/g, 'a Gumroad X-API-KEY license)').replace(/PG1 license (key|status)/g, 'Gumroad license $1'));
+
+test('tool definitions are hash-identical to before the limit (name, description, schema; provider wording aside)', () => {
   // SHA-256 of JSON.stringify(...) on main before this change. If a later,
   // deliberate tool change moves these, update them with that change.
-  const sha = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+  const sha = (v) => crypto.createHash('sha256').update(JSON.stringify(withProviderWording(v))).digest('hex');
+  assert.doesNotMatch(JSON.stringify(TOOLS), /gumroad/i);
+  assert.doesNotMatch(JSON.stringify(A2A_SKILL_TOOLS), /gumroad/i);
   assert.equal(sha(TOOLS.find((t) => t.name === 'check_wallet_sanctions')), 'ea52c85a8e61a2718a5eceb0f61fd73320d1b57f77110c89bc8ec372edfbd0c7');
   // Moved by the 1.15.0 licensing release (three description edits, see
   // tests/source-policy.test.mjs).

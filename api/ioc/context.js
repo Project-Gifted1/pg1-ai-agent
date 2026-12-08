@@ -107,7 +107,7 @@ export default async function handler(req, res) {
   if (!authorized && x402Gate?.middleware) {
     const ready = await x402Gate.ensureInitialized();
     if (!ready) {
-      return res.status(402).json({ error: 'x402 payment path temporarily unavailable. Retry, or use a Gumroad license key.' });
+      return res.status(402).json({ error: 'x402 payment path temporarily unavailable. Retry, or use a PG1 license key (X-API-KEY header).' });
     }
     ensureExpressCompat(req);
     mirrorPaymentRequiredIntoJsonBody(res);
@@ -120,7 +120,7 @@ export default async function handler(req, res) {
       // facilitator error text that must not reach the client.
       console.error('[X402] /api/ioc/context verification threw:', x402Err.message);
       if (!res.headersSent) {
-        return res.status(402).json({ error: 'Payment verification failed. Please retry, or use a Gumroad license key.' });
+        return res.status(402).json({ error: 'Payment verification failed. Please retry, or use a PG1 license key (X-API-KEY header).' });
       }
       return;
     }
@@ -129,7 +129,7 @@ export default async function handler(req, res) {
 
   if (!authorized) {
     return res.status(402).json({
-      error: 'Payment Required: send a valid Gumroad key in X-API-KEY, or pay $0.01 via x402 (PAYMENT-SIGNATURE header).'
+      error: 'Payment Required: send a valid PG1 license key in X-API-KEY, or pay $0.01 via x402 (PAYMENT-SIGNATURE header).'
     });
   }
 

@@ -69,7 +69,7 @@ test('llms.txt has a short "Integration guides" section linking the guide', () =
 
 test('agent card documentationUrl points to the agent docs (A2A Registry); the version is unchanged', () => {
   assert.equal(CARD.documentationUrl, `${BASE_URL}/docs/agents`);
-  assert.equal(CARD.version, '1.26.0');
+  assert.equal(CARD.version, '1.26.1');
   assert.doesNotMatch(CARD.description, /docs\/crypto-alert-bot/, 'the spec field carries the link; the description stays as is');
 });
 
@@ -77,13 +77,13 @@ test('openapi.json externalDocs points to the guide', () => {
   assert.equal(OPENAPI.externalDocs.url, GUIDE_URL);
   assert.equal(typeof OPENAPI.externalDocs.description, 'string');
   noVendorNames('openapi.json externalDocs', OPENAPI.externalDocs.description);
-  assert.equal(OPENAPI.info.version, '1.26.0');
+  assert.equal(OPENAPI.info.version, '1.26.1');
 });
 
 // 1.23.0: package.json follows the release version (it had stayed at 1.0.3).
 test('package and server versions are the 1.24.0 release', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.26.0');
-  assert.equal(JSON.parse(read('server.json')).version, '1.26.0');
+  assert.equal(JSON.parse(read('package.json')).version, '1.26.1');
+  assert.equal(JSON.parse(read('server.json')).version, '1.26.1');
 });
 
 // 1.17.0 (check_package) changes server.json's version and description;
@@ -99,7 +99,7 @@ test('server.json is byte-identical to the 1.15.0 release except the version (1.
   // 1.18.0 (P8) leads with preflight; 1.17.0's description is kept above for the record.
   assert.equal(JSON.parse(raw).description, SERVER_DESCRIPTION_1_18);
   assert.ok(SERVER_DESCRIPTION_1_17);
-  const reverted = raw.replace('"version": "1.26.0"', '"version": "1.15.0"').replace(SERVER_DESCRIPTION_1_18, SERVER_DESCRIPTION_1_15);
+  const reverted = raw.replace('"version": "1.26.1"', '"version": "1.15.0"').replace(SERVER_DESCRIPTION_1_18, SERVER_DESCRIPTION_1_15);
   assert.equal(sha256(reverted), 'f0888cac3c000b2a8e6beded4cdfdbf8426c044ba787f48f2f57245df42d4137');
 });
 
@@ -117,5 +117,13 @@ test('MCP tool names, descriptions and schemas are identical to the 1.15.0 relea
   assert.equal(LEGACY.length, 16);
   assert.equal(LEGACY[14].name, 'check_ip_abuse');
   assert.equal(LEGACY[15].name, 'check_package');
-  assert.equal(sha256(JSON.stringify(LEGACY.slice(0, 14))), '5c06eafdfaaac4464ed1a498998d692a1747d7abbcaafb26347b66c1607a8f0a');
+  // 1.26.1 names no payment provider: "Gumroad license" became "PG1
+  // license" (and "a Gumroad X-API-KEY license" "a PG1 license key in
+  // X-API-KEY"). Mapping just that wording back gives the 1.15.0 hash, so
+  // nothing else in these tools changed.
+  const legacyJson = JSON.stringify(LEGACY.slice(0, 14));
+  assert.doesNotMatch(legacyJson, /gumroad/i);
+  const providerNamed = legacyJson.replace(/a PG1 license key in X-API-KEY\)/g, 'a Gumroad X-API-KEY license)').replace(/PG1 license (key|status)/g, 'Gumroad license $1');
+  assert.equal(sha256(providerNamed), '5c06eafdfaaac4464ed1a498998d692a1747d7abbcaafb26347b66c1607a8f0a');
+  assert.equal(sha256(legacyJson), 'a969b3ff878e3305e0fc013c1c685d406c55ef1baadd1521d5e1c5c883708d4f');
 });
