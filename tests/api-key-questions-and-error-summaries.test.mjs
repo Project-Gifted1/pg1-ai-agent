@@ -172,7 +172,7 @@ const KEY_SLOT_RE = /\bkey[\s_-]*(?:slot[\s_=:-]*)?#?\d+\b|\bkey[\s_-]*slot\b|(?
 // Rule 1: PG1's own licence keys.
 
 test('"how do I get a PG1 API key?" gets an honest licence answer, never the identity reply', async () => {
-  modelReply = `PG1 licence keys exist, but licence sales are paused right now and the Gumroad product is unpublished. Pay-per-call is live: /api/ioc accepts x402 payments of ${x402OfferText()}, with no account or key. The always-free tools need no key, but without one ${freeToolLimitsText()}, and the paid calls start with an automatic free tier of ${FREE_TIER_DAILY_LIMIT} calls/day.`;
+  modelReply = `PG1 licence keys exist, but licence sales are paused right now and the licence product is unpublished. Pay-per-call is live: /api/ioc accepts x402 payments of ${x402OfferText()}, with no account or key. The always-free tools need no key, but without one ${freeToolLimitsText()}, and the paid calls start with an automatic free tier of ${FREE_TIER_DAILY_LIMIT} calls/day.`;
   const res = await ask('how do I get a PG1 API key?');
   assert.equal(res.statusCode, 200);
   assert.equal(modelCalls.length, 1, 'a licence question is answered by the model');
@@ -213,7 +213,8 @@ test('licence directive: names the anonymous rate limits from config and the /ap
 test('licence directive and business state: sales still paused, no invented URL, no "$" before a digit', () => {
   for (const text of [licenceKeyDirective(), businessStateText()]) {
     assert.match(text, /licence (?:key )?sales are (?:currently )?paused/);
-    assert.match(text, /Gumroad product is unpublished/);
+    assert.match(text, /licence product is unpublished/);
+    assert.doesNotMatch(text, /gumroad/i, 'the payment provider is never named');
     assert.ok(!/https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|io|net|org|app|dev|co)\b/i.test(text), 'no URL: ' + text);
     assert.ok(!/\$\s*\d/.test(text), 'no "$" before a digit: ' + text);
     assert.ok(text.includes(x402OfferText()));

@@ -20,7 +20,7 @@ const vercelConfig = JSON.parse(fs.readFileSync(path.join(repoRoot, 'vercel.json
 
 test('agent card has the required top-level identity fields', () => {
   assert.equal(card.name, 'PG1 Sovereign Threat Intelligence');
-  assert.equal(card.version, '1.26.0');
+  assert.equal(card.version, '1.26.1');
   assert.equal(card.protocolVersion, '0.3.0');
   assert.equal(card.documentationUrl, 'https://pg1-ai-agent.vercel.app/docs/agents');
   assert.deepEqual(card.provider, { organization: 'Project-Gifted1', url: 'https://pg1-ai-agent.vercel.app' });
@@ -68,7 +68,8 @@ test('agent card: paid skills are tagged paid and name the price; the a2a-x402 e
   const paid = ['preflight_check', 'hosting_advisor', 'get_cve_batch', 'get_cve_by_product', 'get_cve_details', 'get_threat_actor_profile'];
   for (const skill of card.skills.filter((s) => s.id !== 'submit_job' && s.id !== 'build_tool' && !s.id.startsWith('job.'))) {
     assert.equal(skill.tags.includes('paid'), paid.includes(skill.id), skill.id);
-    if (paid.includes(skill.id)) assert.match(skill.description, /0\.01 USD via x402.*5\/day free tier \(automatic\)/, skill.id);
+    // 1.26.1: preflight_check has its own price (lib/preflight.mjs PREFLIGHT_PRICE).
+    if (paid.includes(skill.id)) assert.match(skill.description, skill.id === 'preflight_check' ? /0\.006 USD via x402.*5\/day free tier \(automatic\)/ : /0\.01 USD via x402.*5\/day free tier \(automatic\)/, skill.id);
   }
   const ext = card.capabilities.extensions.find((e) => /a2a-x402/.test(e.uri));
   assert.ok(ext);

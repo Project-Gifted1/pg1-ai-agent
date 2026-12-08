@@ -3,6 +3,15 @@
  * Endpoint: /api/mcp
  * Protocol: Model Context Protocol (MCP) over Streamable HTTP
  * Monetization: x402 (Base chain micropayments) & Gumroad license keys
+ * Version: 1.26.1 — PRICE: preflight_check costs 0.006 USD via x402
+ *   (lib/preflight.mjs PREFLIGHT_PRICE, x402PriceForTool below) on
+ *   /api/mcp, /api/a2a and REST /api/preflight; every other paid tool stays
+ *   at X402_PRICE (0.01 USD). Client-visible text (tool descriptions, 402
+ *   and licence errors, A2A messages, discovery files, public pages, chat
+ *   replies) says "PG1 licence key" and no longer names the licence
+ *   provider. Licence verification, plans, partner access and caching are
+ *   unchanged.
+ *
  * Version: 1.26.0 — ADD: new free tool check_crypto_usage (lib/cryptoUsage.mjs):
  *   source files checked for weak or outdated cryptography (TLS checks off,
  *   DES/RC4, ECB, short RSA keys, hard-coded keys, MD5/SHA-1, static IVs,
@@ -198,7 +207,7 @@ import { matchFixture, FIXTURE_CHECK_SOURCE, FIXTURE_DATA_AS_OF, FIXTURE_VALUES,
 import { invalidInput, invalidInputMessage, withFixIt, formatFixIt } from '../lib/invalidInput.mjs';
 import { ABUSEIPDB_KEY_HEADER, ABUSEIPDB_ATTRIBUTION_TEXT, ABUSEIPDB_TIMEOUT_MS, MAX_AGE_DAYS_DEFAULT, abuseIpdbCheckUrlFor, keyRequiredError, readCustomerKey, normalizePublicIp, normalizeMaxAgeDays, getCachedLookup, setCachedLookup, fetchAbuseIpdbCheck } from '../lib/abuseIpdb.mjs';
 import { checkPackage, normalizePackageInput, buildPackageResult, packageCheckFailureReasons, PACKAGE_SOURCES } from '../lib/packageCheck.mjs';
-import { PREFLIGHT_DEF, PREFLIGHT_TOOL, runPreflight } from '../lib/preflight.mjs';
+import { PREFLIGHT_DEF, PREFLIGHT_PRICE, PREFLIGHT_TOOL, runPreflight } from '../lib/preflight.mjs';
 import { checkX402Endpoint, checkAgentCard } from '../lib/agentChecks.mjs';
 import { checkAgentMessage, AGENT_MESSAGE_KINDS, AGENT_MESSAGE_MAX_BYTES } from '../lib/agentMessage.mjs';
 import { checkCryptoUsage, CRYPTO_USAGE_TOOL, CRYPTO_USAGE_CODES, CRYPTO_USAGE_MAX_FILES, CRYPTO_USAGE_MAX_FILE_BYTES, CRYPTO_USAGE_MAX_PATH } from '../lib/cryptoUsage.mjs';
@@ -585,7 +594,7 @@ export const TOOL_DEFINITIONS = [
   ...EDGE_TOOLS,
   {
     name: 'get_threat_indicators',
-    description: 'PG1 Sovereign Threat Intelligence: returns a STIX 2.1 bundle of CVE records from NIST NVD, the only source PG1 may currently redistribute commercially. Today it contains no IP, domain, URL or file-hash indicators: every object is a STIX vulnerability with the CVE id and an NVD reference, without scores (use get_cve_details for CVSS and known-exploited status). ' + (FEED_PAID_AT_START ? 'Payment required: $0.01 via x402, sent in params._meta["x402/payment"] (the PAYMENT-SIGNATURE header is also accepted), or a valid Gumroad license key (X-API-KEY header). ' : 'FREE (CVE records from NIST NVD); does not use the 5 free paid calls a day; no payment, no licence key (the operator\'s PG1_FEED_PAID switch can make it paid). ') + 'SIBLING DIFFERENTIATION: Use ONLY for bulk feed synchronizations. Do NOT use for single-item lookups (use get_ioc_context) or CVE analysis (use get_cve_details). USAGE EXCLUSIONS: Does not provide historical query archival beyond the active ingestion window. BEHAVIOR: Pagination is handled via the limit parameter (max 1000).' + (FEED_PAID_AT_START ? ' If payment is missing or fails, returns a normal tool result with isError: true, the x402 v2 PaymentRequired object in structuredContent and the same JSON in content[0].text; on success the settlement receipt is in result._meta["x402/payment-response"].' : ''),
+    description: 'PG1 Sovereign Threat Intelligence: returns a STIX 2.1 bundle of CVE records from NIST NVD, the only source PG1 may currently redistribute commercially. Today it contains no IP, domain, URL or file-hash indicators: every object is a STIX vulnerability with the CVE id and an NVD reference, without scores (use get_cve_details for CVSS and known-exploited status). ' + (FEED_PAID_AT_START ? 'Payment required: $0.01 via x402, sent in params._meta["x402/payment"] (the PAYMENT-SIGNATURE header is also accepted), or a valid PG1 license key (X-API-KEY header). ' : 'FREE (CVE records from NIST NVD); does not use the 5 free paid calls a day; no payment, no licence key (the operator\'s PG1_FEED_PAID switch can make it paid). ') + 'SIBLING DIFFERENTIATION: Use ONLY for bulk feed synchronizations. Do NOT use for single-item lookups (use get_ioc_context) or CVE analysis (use get_cve_details). USAGE EXCLUSIONS: Does not provide historical query archival beyond the active ingestion window. BEHAVIOR: Pagination is handled via the limit parameter (max 1000).' + (FEED_PAID_AT_START ? ' If payment is missing or fails, returns a normal tool result with isError: true, the x402 v2 PaymentRequired object in structuredContent and the same JSON in content[0].text; on success the settlement receipt is in result._meta["x402/payment-response"].' : ''),
     inputSchema: {
       type: 'object',
       properties: {
@@ -598,7 +607,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_cve_details',
-    description: 'PG1 Sovereign Threat Intelligence: enriched CVE lookup combining NVD (description, CVSS score/vector) and the CISA Known Exploited Vulnerabilities catalog (active wild exploitation status). The epss field (FIRST.org EPSS exploit-probability score and percentile) is present only when this server serves EPSS in paid responses. Payment required: $0.01 via x402, sent in params._meta["x402/payment"] (the PAYMENT-SIGNATURE header is also accepted), or a valid Gumroad license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use ONLY for specific CVE lookups. Do NOT use for IP/domain/hash enrichment (use get_ioc_context) or bulk feed ingestion (use get_threat_indicators). USAGE EXCLUSIONS: Does not support wildcard search or threat-actor dossier profiling. BEHAVIOR: If payment is missing or fails, returns a normal tool result with isError: true, the x402 v2 PaymentRequired object in structuredContent and the same JSON in content[0].text; on success the settlement receipt is in result._meta["x402/payment-response"]. Returns 404 if CVE is not found.',
+    description: 'PG1 Sovereign Threat Intelligence: enriched CVE lookup combining NVD (description, CVSS score/vector) and the CISA Known Exploited Vulnerabilities catalog (active wild exploitation status). The epss field (FIRST.org EPSS exploit-probability score and percentile) is present only when this server serves EPSS in paid responses. Payment required: $0.01 via x402, sent in params._meta["x402/payment"] (the PAYMENT-SIGNATURE header is also accepted), or a valid PG1 license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use ONLY for specific CVE lookups. Do NOT use for IP/domain/hash enrichment (use get_ioc_context) or bulk feed ingestion (use get_threat_indicators). USAGE EXCLUSIONS: Does not support wildcard search or threat-actor dossier profiling. BEHAVIOR: If payment is missing or fails, returns a normal tool result with isError: true, the x402 v2 PaymentRequired object in structuredContent and the same JSON in content[0].text; on success the settlement receipt is in result._meta["x402/payment-response"]. Returns 404 if CVE is not found.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -609,7 +618,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_ioc_context',
-    description: "PG1 Sovereign Threat Intelligence: looks up a single specific indicator value (IP, domain, URL, or hash) — the recommended pre-action safety check for AI agents before visiting, downloading, or connecting to something. PG1's commercially licensed records currently hold only CVE identifiers from NVD, so an IP, domain, URL or hash returns found: false (free) until other licensed sources are added. A match returns aggregated provenance — reporting sources, observation count, aggregated confidence score, known malware families, tags, and first/last seen timestamps. SIBLING DIFFERENTIATION: Use ONLY for point-lookup enrichment of a single indicator. Do NOT use for bulk intelligence downloads (use get_threat_indicators), multiple indicators at once (use get_ioc_batch), or software vulnerability analysis (use get_cve_details). BEHAVIOR: Returns a normal result shaped { found: true, indicator_type, provenance } or { found: false } — never an error for 'not found'. A found:false result means nothing bad is recorded in PG1's sources; it does NOT mean the indicator is safe, only that it isn't in this dataset. Lookups that return found:false are FREE — no payment or free-tier quota is consumed. Payment (x402 via params._meta['x402/payment'], with the PAYMENT-SIGNATURE header also accepted, or a Gumroad X-API-KEY license) is only required when a real record is found. If payment is required but missing or fails, the result has isError: true with the x402 v2 PaymentRequired object in structuredContent.",
+    description: "PG1 Sovereign Threat Intelligence: looks up a single specific indicator value (IP, domain, URL, or hash) — the recommended pre-action safety check for AI agents before visiting, downloading, or connecting to something. PG1's commercially licensed records currently hold only CVE identifiers from NVD, so an IP, domain, URL or hash returns found: false (free) until other licensed sources are added. A match returns aggregated provenance — reporting sources, observation count, aggregated confidence score, known malware families, tags, and first/last seen timestamps. SIBLING DIFFERENTIATION: Use ONLY for point-lookup enrichment of a single indicator. Do NOT use for bulk intelligence downloads (use get_threat_indicators), multiple indicators at once (use get_ioc_batch), or software vulnerability analysis (use get_cve_details). BEHAVIOR: Returns a normal result shaped { found: true, indicator_type, provenance } or { found: false } — never an error for 'not found'. A found:false result means nothing bad is recorded in PG1's sources; it does NOT mean the indicator is safe, only that it isn't in this dataset. Lookups that return found:false are FREE — no payment or free-tier quota is consumed. Payment (x402 via params._meta['x402/payment'], with the PAYMENT-SIGNATURE header also accepted, or a PG1 license key in X-API-KEY) is only required when a real record is found. If payment is required but missing or fails, the result has isError: true with the x402 v2 PaymentRequired object in structuredContent.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -620,7 +629,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_cve_batch',
-    description: "PG1 Sovereign Threat Intelligence: looks up multiple CVE identifiers in a single call, each enriched with NVD description/CVSS and CISA KEV status (plus the FIRST.org EPSS score when this server serves EPSS in paid responses) — same enrichment as get_cve_details, batched. Payment required: $0.01 via x402, sent in params._meta['x402/payment'] (the PAYMENT-SIGNATURE header is also accepted), or a valid Gumroad license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use for looking up several known CVE ids at once (e.g. from an SBOM or scan report). Do NOT use for a single CVE (use get_cve_details, lower overhead) or for discovering CVEs by vendor/product (use get_cve_by_product). BEHAVIOR: Accepts up to " + CVE_BATCH_MAX + " ids per call; malformed or not-found ids are reported per-entry rather than failing the whole batch.",
+    description: "PG1 Sovereign Threat Intelligence: looks up multiple CVE identifiers in a single call, each enriched with NVD description/CVSS and CISA KEV status (plus the FIRST.org EPSS score when this server serves EPSS in paid responses) — same enrichment as get_cve_details, batched. Payment required: $0.01 via x402, sent in params._meta['x402/payment'] (the PAYMENT-SIGNATURE header is also accepted), or a valid PG1 license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use for looking up several known CVE ids at once (e.g. from an SBOM or scan report). Do NOT use for a single CVE (use get_cve_details, lower overhead) or for discovering CVEs by vendor/product (use get_cve_by_product). BEHAVIOR: Accepts up to " + CVE_BATCH_MAX + " ids per call; malformed or not-found ids are reported per-entry rather than failing the whole batch.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -635,7 +644,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_ioc_batch',
-    description: "PG1 Sovereign Threat Intelligence: looks up multiple indicators (IPs, domains, URLs, hashes) in a single call — a batched pre-action safety check for AI agents. Each returns the same aggregated provenance as get_ioc_context from PG1's commercially licensed records, which currently hold only CVE identifiers from NVD (IPs, domains, URLs and hashes return found: false). SIBLING DIFFERENTIATION: Use for checking several indicators at once (e.g. all URLs an agent is about to visit). Do NOT use for a single indicator (use get_ioc_context, lower overhead) or bulk feed synchronization (use get_threat_indicators). BEHAVIOR: Accepts up to " + IOC_BATCH_MAX + " indicators per call. A found:false result for any indicator means nothing bad is recorded in PG1's sources — NOT that it's safe. If NONE of the submitted indicators are found, the whole batch is FREE — no payment or free-tier quota consumed. If at least one indicator is found, the normal payment gate (x402 via params._meta['x402/payment'], with the PAYMENT-SIGNATURE header also accepted, or a Gumroad X-API-KEY license) applies to the full batch result.",
+    description: "PG1 Sovereign Threat Intelligence: looks up multiple indicators (IPs, domains, URLs, hashes) in a single call — a batched pre-action safety check for AI agents. Each returns the same aggregated provenance as get_ioc_context from PG1's commercially licensed records, which currently hold only CVE identifiers from NVD (IPs, domains, URLs and hashes return found: false). SIBLING DIFFERENTIATION: Use for checking several indicators at once (e.g. all URLs an agent is about to visit). Do NOT use for a single indicator (use get_ioc_context, lower overhead) or bulk feed synchronization (use get_threat_indicators). BEHAVIOR: Accepts up to " + IOC_BATCH_MAX + " indicators per call. A found:false result for any indicator means nothing bad is recorded in PG1's sources — NOT that it's safe. If NONE of the submitted indicators are found, the whole batch is FREE — no payment or free-tier quota consumed. If at least one indicator is found, the normal payment gate (x402 via params._meta['x402/payment'], with the PAYMENT-SIGNATURE header also accepted, or a PG1 license key in X-API-KEY) applies to the full batch result.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -650,7 +659,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_threat_actor_profile',
-    description: "PG1 Sovereign Threat Intelligence: returns a dossier for a known threat actor / APT group — aliases, description, associated MITRE ATT&CK techniques, and associated malware/tooling. Sourced from MITRE ATT&CK Enterprise. Payment required: $0.01 via x402, sent in params._meta['x402/payment'] (the PAYMENT-SIGNATURE header is also accepted), or a valid Gumroad license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use for actor/group-level profiling. Do NOT use for single-indicator lookups (use get_ioc_context) or vulnerability data (use get_cve_details / get_cve_batch). USAGE EXCLUSIONS: Coverage is limited to groups tracked in MITRE ATT&CK — not all threat actors have an entry. BEHAVIOR: Returns 404 if no matching group or alias is found.",
+    description: "PG1 Sovereign Threat Intelligence: returns a dossier for a known threat actor / APT group — aliases, description, associated MITRE ATT&CK techniques, and associated malware/tooling. Sourced from MITRE ATT&CK Enterprise. Payment required: $0.01 via x402, sent in params._meta['x402/payment'] (the PAYMENT-SIGNATURE header is also accepted), or a valid PG1 license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use for actor/group-level profiling. Do NOT use for single-indicator lookups (use get_ioc_context) or vulnerability data (use get_cve_details / get_cve_batch). USAGE EXCLUSIONS: Coverage is limited to groups tracked in MITRE ATT&CK — not all threat actors have an entry. BEHAVIOR: Returns 404 if no matching group or alias is found.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -664,7 +673,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_cve_by_product',
-    description: 'PG1 Sovereign Threat Intelligence: returns CVEs affecting a given vendor/product (optionally a specific version), enriched with CVSS and CISA KEV status (plus EPSS when this server serves EPSS in paid responses), sorted by exploitation risk. Sourced from NVD keyword search. Payment required: $0.01 via x402, sent in params._meta["x402/payment"] (the PAYMENT-SIGNATURE header is also accepted), or a valid Gumroad license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use for discovering CVEs by vendor/product when you do not already have an exact CVE id. Do NOT use for a known CVE id (use get_cve_details / get_cve_batch). USAGE EXCLUSIONS: Uses NVD keyword search, not strict CPE matching — results may include near-matches. BEHAVIOR: Returns up to 50 results per call.',
+    description: 'PG1 Sovereign Threat Intelligence: returns CVEs affecting a given vendor/product (optionally a specific version), enriched with CVSS and CISA KEV status (plus EPSS when this server serves EPSS in paid responses), sorted by exploitation risk. Sourced from NVD keyword search. Payment required: $0.01 via x402, sent in params._meta["x402/payment"] (the PAYMENT-SIGNATURE header is also accepted), or a valid PG1 license key (X-API-KEY header). SIBLING DIFFERENTIATION: Use for discovering CVEs by vendor/product when you do not already have an exact CVE id. Do NOT use for a known CVE id (use get_cve_details / get_cve_batch). USAGE EXCLUSIONS: Uses NVD keyword search, not strict CPE matching — results may include near-matches. BEHAVIOR: Returns up to 50 results per call.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -678,18 +687,18 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_usage_status',
-    description: 'PG1 Sovereign Threat Intelligence: returns your remaining free-tier calls for today and current Gumroad license status. No payment required — this tool is always free.',
+    description: 'PG1 Sovereign Threat Intelligence: returns your remaining free-tier calls for today and current PG1 license status. No payment required — this tool is always free.',
     inputSchema: {
       type: 'object',
       properties: {
         identifier: { type: 'string', description: 'Optional — the X-API-KEY or identifier to check usage for; defaults to the calling identifier if omitted.' },
-        license_key: { type: 'string', description: 'Optional — check Gumroad license status alongside free-tier usage.' }
+        license_key: { type: 'string', description: 'Optional — check PG1 license status alongside free-tier usage.' }
       }
     }
   },
   {
     name: 'subscribe_alerts',
-    description: "PG1 Sovereign Threat Intelligence: registers a standing filter (indicator type, min EPSS, or KEV-only). Matching new indicators are POSTed to the given webhook URL as they're ingested. Requires a valid Gumroad license key (X-API-KEY header) — this tool is NOT available via per-query x402, since it establishes a recurring subscription rather than a single paid call.",
+    description: "PG1 Sovereign Threat Intelligence: registers a standing filter (indicator type, min EPSS, or KEV-only). Matching new indicators are POSTed to the given webhook URL as they're ingested. Requires a valid PG1 license key (X-API-KEY header) — this tool is NOT available via per-query x402, since it establishes a recurring subscription rather than a single paid call.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -709,7 +718,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'submit_indicator',
-    description: 'PG1 Sovereign Threat Intelligence: submit an observed indicator for validation and possible inclusion in future query results. Requires a valid Gumroad license key (X-API-KEY header) — this tool is NOT available via per-query x402. Submissions are staged for review, not immediately added to the live feed.',
+    description: 'PG1 Sovereign Threat Intelligence: submit an observed indicator for validation and possible inclusion in future query results. Requires a valid PG1 license key (X-API-KEY header) — this tool is NOT available via per-query x402. Submissions are staged for review, not immediately added to the live feed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -794,7 +803,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'check_hostname_reputation',
-    description: 'PG1 Sovereign Threat Intelligence: checks a single hostname against the MetaMask eth-phishing-detect blocklist/allowlist and a lookalike/typosquat detector, synced daily by the sovereign-threat-pipeline. No payment required — this tool is always free. SIBLING DIFFERENTIATION: Use for phishing/lookalike-domain screening of a hostname only. Do NOT use for domain registration age (use check_domain_age), general threat-feed indicator lookups (use get_ioc_context), or wallet sanctions screening (use check_wallet_sanctions). BEHAVIOR: Returns { hostname, verdict, sources, lookalike_of, list_synced_at, checked_at, attribution }. verdict is one of "allowlisted", "listed", "lookalike", or "not_listed" — this tool never returns "safe" or "clean", and a not_listed result means the hostname is not on the eth-phishing-detect lists, not that it is safe. "listed" results include match_type "exact" or "parent_domain" in sources. "lookalike" flags a probable typosquat/homoglyph of a known brand — via confusable-character skeleton matching within the stored tolerance, or a brand keyword embedded with extra words (e.g. metamask-login.com) — even when the hostname itself is not directly listed, and sets lookalike_of to the matched brand domain. A brand\'s own real domain or a subdomain of it is never flagged as its own lookalike. VALIDATION: accepts exactly one bare hostname per call (no bulk input); a value containing a URL scheme, path, port, spaces, or a wildcard returns an MCP tool error (isError: true, code invalid_hostname) instead of a verdict. Fails loudly (returns an error) if the phishing list data is unreachable or times out, rather than ever reporting not_listed on a data failure. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid Gumroad license key (X-API-KEY header) exempts the limit, same as check_domain_age. List contents are never exposed beyond the single matched entry.',
+    description: 'PG1 Sovereign Threat Intelligence: checks a single hostname against the MetaMask eth-phishing-detect blocklist/allowlist and a lookalike/typosquat detector, synced daily by the sovereign-threat-pipeline. No payment required — this tool is always free. SIBLING DIFFERENTIATION: Use for phishing/lookalike-domain screening of a hostname only. Do NOT use for domain registration age (use check_domain_age), general threat-feed indicator lookups (use get_ioc_context), or wallet sanctions screening (use check_wallet_sanctions). BEHAVIOR: Returns { hostname, verdict, sources, lookalike_of, list_synced_at, checked_at, attribution }. verdict is one of "allowlisted", "listed", "lookalike", or "not_listed" — this tool never returns "safe" or "clean", and a not_listed result means the hostname is not on the eth-phishing-detect lists, not that it is safe. "listed" results include match_type "exact" or "parent_domain" in sources. "lookalike" flags a probable typosquat/homoglyph of a known brand — via confusable-character skeleton matching within the stored tolerance, or a brand keyword embedded with extra words (e.g. metamask-login.com) — even when the hostname itself is not directly listed, and sets lookalike_of to the matched brand domain. A brand\'s own real domain or a subdomain of it is never flagged as its own lookalike. VALIDATION: accepts exactly one bare hostname per call (no bulk input); a value containing a URL scheme, path, port, spaces, or a wildcard returns an MCP tool error (isError: true, code invalid_hostname) instead of a verdict. Fails loudly (returns an error) if the phishing list data is unreachable or times out, rather than ever reporting not_listed on a data failure. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid PG1 license key (X-API-KEY header) exempts the limit, same as check_domain_age. List contents are never exposed beyond the single matched entry.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -830,7 +839,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'check_wallet_age',
-    description: 'PG1 Sovereign Threat Intelligence: reports when an EVM wallet address first appeared on a given chain, based on its earliest on-chain transfer history (in or out), plus whether the address is a contract. No payment required — this tool is always free. SIBLING DIFFERENTIATION: Use for wallet age/history only. Do NOT use for sanctions screening (use check_wallet_sanctions), domain age (use check_domain_age), or hostname/phishing reputation (use check_hostname_reputation). BEHAVIOR: Returns { address, chain, found, first_seen, age_days, first_seen_block, first_direction, is_contract, note, source: "on-chain transfer history", cached }. A found:false result (with all other fields null except is_contract) means the address has no transfer history on that chain — a normal, common result for a brand-new or never-used address, not an error, and not evidence of legitimacy either way; this tool reports age and history only. Upstream lookup failures or timeouts return an MCP tool error (isError: true) instead of found:false, since a data-source outage must never be read as "brand-new wallet". VALIDATION: address must be a 0x-prefixed 40-hex-character EVM address (case-insensitive); chain, if given, must be one of the supported enum values. Malformed input returns an MCP tool error (isError: true, code invalid_address or invalid_chain) instead of a result. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid Gumroad license key (X-API-KEY header) exempts the limit, same as check_domain_age. A found result is cached permanently (it never changes); a found:false result is cached for 10 minutes only, since a wallet can become active at any time.',
+    description: 'PG1 Sovereign Threat Intelligence: reports when an EVM wallet address first appeared on a given chain, based on its earliest on-chain transfer history (in or out), plus whether the address is a contract. No payment required — this tool is always free. SIBLING DIFFERENTIATION: Use for wallet age/history only. Do NOT use for sanctions screening (use check_wallet_sanctions), domain age (use check_domain_age), or hostname/phishing reputation (use check_hostname_reputation). BEHAVIOR: Returns { address, chain, found, first_seen, age_days, first_seen_block, first_direction, is_contract, note, source: "on-chain transfer history", cached }. A found:false result (with all other fields null except is_contract) means the address has no transfer history on that chain — a normal, common result for a brand-new or never-used address, not an error, and not evidence of legitimacy either way; this tool reports age and history only. Upstream lookup failures or timeouts return an MCP tool error (isError: true) instead of found:false, since a data-source outage must never be read as "brand-new wallet". VALIDATION: address must be a 0x-prefixed 40-hex-character EVM address (case-insensitive); chain, if given, must be one of the supported enum values. Malformed input returns an MCP tool error (isError: true, code invalid_address or invalid_chain) instead of a result. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid PG1 license key (X-API-KEY header) exempts the limit, same as check_domain_age. A found result is cached permanently (it never changes); a found:false result is cached for 10 minutes only, since a wallet can become active at any time.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -863,7 +872,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'check_ip_abuse',
-    description: 'PG1 Sovereign Threat Intelligence: looks up one public IPv4 or IPv6 address in AbuseIPDB using YOUR OWN AbuseIPDB API key (free or paid), and returns its abuse confidence score and report counts with attribution to AbuseIPDB. BRING YOUR OWN KEY: send the key in the X-AbuseIPDB-Key HTTP request header on /api/mcp or /api/a2a - never as a tool argument. PG1 has no AbuseIPDB key of its own; without the header the call returns an MCP tool error (isError: true, code abuseipdb_key_required) and AbuseIPDB is not contacted. No PG1 payment required - lookups count against your own AbuseIPDB quota. SIBLING DIFFERENTIATION: Use for a live AbuseIPDB report lookup on a single IP only. Do NOT use for PG1\'s own threat-feed lookups (use get_ioc_context), hostnames (use check_hostname_reputation) or domains (use check_domain_age). BEHAVIOR: Returns { ip, abuse_confidence_score, total_reports, distinct_reporters, last_reported_at, country_code, usage_type, isp, domain, is_tor, is_whitelisted, attribution }. STATUS: "no_flags" when AbuseIPDB marks the address whitelisted (informational reason IP_WHITELISTED: AbuseIPDB does not count its reports against it); otherwise "flagged" when abuse_confidence_score > 0 (reason IP_ABUSE_REPORTED, with the score, report and reporter counts); otherwise "no_flags" (with informational reason IP_REPORTS_SCORED_ZERO when reports exist but AbuseIPDB scores them 0); "unknown" when the score or report count is missing. IP_TOR_EXIT_NODE is informational. abuse_confidence_score is AbuseIPDB\'s 0-100 confidence that the address is abusive; a score of 0 is not proof the address is harmless - this tool never returns "safe" or "clean". Results are returned only to the caller whose key was used, are never stored or shared, and are cached in memory for 15 minutes per key. ERRORS (isError: true): abuseipdb_key_required, invalid_abuseipdb_key (AbuseIPDB rejected the key), abuseipdb_rate_limited (your AbuseIPDB quota; retry_after passed through when AbuseIPDB sends it), upstream_unavailable (AbuseIPDB error or timeout), invalid_ip (not exactly one public address: private, reserved or malformed input is rejected without calling AbuseIPDB), invalid_max_age. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid Gumroad license key (X-API-KEY header) exempts the limit.',
+    description: 'PG1 Sovereign Threat Intelligence: looks up one public IPv4 or IPv6 address in AbuseIPDB using YOUR OWN AbuseIPDB API key (free or paid), and returns its abuse confidence score and report counts with attribution to AbuseIPDB. BRING YOUR OWN KEY: send the key in the X-AbuseIPDB-Key HTTP request header on /api/mcp or /api/a2a - never as a tool argument. PG1 has no AbuseIPDB key of its own; without the header the call returns an MCP tool error (isError: true, code abuseipdb_key_required) and AbuseIPDB is not contacted. No PG1 payment required - lookups count against your own AbuseIPDB quota. SIBLING DIFFERENTIATION: Use for a live AbuseIPDB report lookup on a single IP only. Do NOT use for PG1\'s own threat-feed lookups (use get_ioc_context), hostnames (use check_hostname_reputation) or domains (use check_domain_age). BEHAVIOR: Returns { ip, abuse_confidence_score, total_reports, distinct_reporters, last_reported_at, country_code, usage_type, isp, domain, is_tor, is_whitelisted, attribution }. STATUS: "no_flags" when AbuseIPDB marks the address whitelisted (informational reason IP_WHITELISTED: AbuseIPDB does not count its reports against it); otherwise "flagged" when abuse_confidence_score > 0 (reason IP_ABUSE_REPORTED, with the score, report and reporter counts); otherwise "no_flags" (with informational reason IP_REPORTS_SCORED_ZERO when reports exist but AbuseIPDB scores them 0); "unknown" when the score or report count is missing. IP_TOR_EXIT_NODE is informational. abuse_confidence_score is AbuseIPDB\'s 0-100 confidence that the address is abusive; a score of 0 is not proof the address is harmless - this tool never returns "safe" or "clean". Results are returned only to the caller whose key was used, are never stored or shared, and are cached in memory for 15 minutes per key. ERRORS (isError: true): abuseipdb_key_required, invalid_abuseipdb_key (AbuseIPDB rejected the key), abuseipdb_rate_limited (your AbuseIPDB quota; retry_after passed through when AbuseIPDB sends it), upstream_unavailable (AbuseIPDB error or timeout), invalid_ip (not exactly one public address: private, reserved or malformed input is rejected without calling AbuseIPDB), invalid_max_age. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid PG1 license key (X-API-KEY header) exempts the limit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -907,7 +916,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'check_package',
-    description: 'PG1 Sovereign Threat Intelligence: a pre-install check for one npm or PyPI package - check before you install. No payment required - this tool is always free, and no AI model is involved. SIBLING DIFFERENTIATION: Use before installing or recommending a software package (npm or PyPI) only. Do NOT use for domains (use check_domain_age / check_hostname_reputation), CVE ids (use get_cve_details) or products by vendor name (use get_cve_by_product). BEHAVIOR: Returns { ecosystem, name, version_checked, exists, version_exists, first_published, age_days, latest_version, latest_published, reported_malicious, malicious_reports, vulnerabilities, lookalike_of, deprecated, install_scripts, attribution }. Signals: whether the package (and the version, if given) exists in the registry - a package that does not exist is a key signal, since names AI assistants invent get registered by attackers; first and latest publish dates; public malicious-package reports (OpenSSF Malicious Packages, via OSV.dev) for the version checked; known vulnerabilities for that version (OSV.dev: ids and severity only); whether the name looks like a popular package\'s (typosquat patterns); and, for npm only, the deprecated flag and install scripts (preinstall/install/postinstall). With no version, the latest version is checked. STATUS: "flagged" when the version is reported malicious (PACKAGE_REPORTED_MALICIOUS - worded "reported malicious" because such reports can be false positives), the package or version does not exist (PACKAGE_NOT_FOUND / PACKAGE_VERSION_NOT_FOUND), or the package is under 30 days old AND its name looks like a popular package\'s (PACKAGE_NEW_LOOKALIKE); otherwise "unknown" if any lookup did not complete (a failed registry lookup gives exists: null, never false); otherwise "no_flags". A look-alike name alone, a new package alone, known vulnerabilities (of MODERATE, LOW or unknown severity), deprecation and install scripts are informational reasons that never flag on their own. Since 1.24.0 a known vulnerability of severity HIGH or CRITICAL in the version checked (CVSS base score 7.0 or more, from the advisory\'s CVSS v3.x/v4.0 vector, or the database\'s own HIGH/CRITICAL label when no score is given) flags the result (PACKAGE_KNOWN_VULNERABILITIES_HIGH); the result also gives highest_severity, vulnerability_count, fixed_version_suggestion, a one-line summary, and per advisory severity_level, cvss_score and fixed_version. This tool never returns "safe" or "clean"; no_flags means nothing was found in the sources checked. VALIDATION: one package per call; malformed input returns an MCP tool error (isError: true, code invalid_ecosystem, invalid_package_name or invalid_version). Registry answers are cached for 1 hour and malicious/vulnerability answers for 15 minutes. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid Gumroad license key (X-API-KEY header) exempts the limit. Data sources and licences: https://pg1-ai-agent.vercel.app/docs/attributions',
+    description: 'PG1 Sovereign Threat Intelligence: a pre-install check for one npm or PyPI package - check before you install. No payment required - this tool is always free, and no AI model is involved. SIBLING DIFFERENTIATION: Use before installing or recommending a software package (npm or PyPI) only. Do NOT use for domains (use check_domain_age / check_hostname_reputation), CVE ids (use get_cve_details) or products by vendor name (use get_cve_by_product). BEHAVIOR: Returns { ecosystem, name, version_checked, exists, version_exists, first_published, age_days, latest_version, latest_published, reported_malicious, malicious_reports, vulnerabilities, lookalike_of, deprecated, install_scripts, attribution }. Signals: whether the package (and the version, if given) exists in the registry - a package that does not exist is a key signal, since names AI assistants invent get registered by attackers; first and latest publish dates; public malicious-package reports (OpenSSF Malicious Packages, via OSV.dev) for the version checked; known vulnerabilities for that version (OSV.dev: ids and severity only); whether the name looks like a popular package\'s (typosquat patterns); and, for npm only, the deprecated flag and install scripts (preinstall/install/postinstall). With no version, the latest version is checked. STATUS: "flagged" when the version is reported malicious (PACKAGE_REPORTED_MALICIOUS - worded "reported malicious" because such reports can be false positives), the package or version does not exist (PACKAGE_NOT_FOUND / PACKAGE_VERSION_NOT_FOUND), or the package is under 30 days old AND its name looks like a popular package\'s (PACKAGE_NEW_LOOKALIKE); otherwise "unknown" if any lookup did not complete (a failed registry lookup gives exists: null, never false); otherwise "no_flags". A look-alike name alone, a new package alone, known vulnerabilities (of MODERATE, LOW or unknown severity), deprecation and install scripts are informational reasons that never flag on their own. Since 1.24.0 a known vulnerability of severity HIGH or CRITICAL in the version checked (CVSS base score 7.0 or more, from the advisory\'s CVSS v3.x/v4.0 vector, or the database\'s own HIGH/CRITICAL label when no score is given) flags the result (PACKAGE_KNOWN_VULNERABILITIES_HIGH); the result also gives highest_severity, vulnerability_count, fixed_version_suggestion, a one-line summary, and per advisory severity_level, cvss_score and fixed_version. This tool never returns "safe" or "clean"; no_flags means nothing was found in the sources checked. VALIDATION: one package per call; malformed input returns an MCP tool error (isError: true, code invalid_ecosystem, invalid_package_name or invalid_version). Registry answers are cached for 1 hour and malicious/vulnerability answers for 15 minutes. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid PG1 license key (X-API-KEY header) exempts the limit. Data sources and licences: https://pg1-ai-agent.vercel.app/docs/attributions',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1630,7 +1639,7 @@ async function handleSubscribeAlerts(args, licenseKey) {
     });
   }
   if (!licenseKey) {
-    throw new Error('subscribe_alerts requires a valid Gumroad license key — not available via per-query x402.');
+    throw new Error('subscribe_alerts requires a valid PG1 license key (X-API-KEY header) — not available via per-query x402.');
   }
 
   const { supUrl, supKey } = getSupabaseCreds();
@@ -1681,7 +1690,7 @@ async function handleSubmitIndicator(args, licenseKey) {
     });
   }
   if (!licenseKey) {
-    throw new Error('submit_indicator requires a valid Gumroad license key — contribution is a paid-tier feature.');
+    throw new Error('submit_indicator requires a valid PG1 license key (X-API-KEY header) — contribution is a paid-tier feature.');
   }
 
   const { supUrl, supKey } = getSupabaseCreds();
@@ -1904,7 +1913,7 @@ function enforceDomainAgeRateLimit(identifier) {
   if (state.count >= DOMAIN_AGE_RATE_LIMIT_MAX) {
     const retryAfterMin = Math.ceil((DOMAIN_AGE_RATE_LIMIT_WINDOW_MS - (now - state.windowStart)) / 60000);
     throw new RateLimitedError(
-      `check_domain_age is limited to ${DOMAIN_AGE_RATE_LIMIT_MAX} calls/hour per caller to avoid overloading public RDAP servers. Retry in about ${retryAfterMin} minute(s), or use a Gumroad license key (X-API-KEY) to bypass this limit.`
+      `check_domain_age is limited to ${DOMAIN_AGE_RATE_LIMIT_MAX} calls/hour per caller to avoid overloading public RDAP servers. Retry in about ${retryAfterMin} minute(s), or use a PG1 license key (X-API-KEY) to bypass this limit.`
     );
   }
   state.count += 1;
@@ -2255,7 +2264,7 @@ function enforceHostnameReputationRateLimit(identifier) {
   if (state.count >= HOSTNAME_REPUTATION_RATE_LIMIT_MAX) {
     const retryAfterMin = Math.ceil((HOSTNAME_REPUTATION_RATE_LIMIT_WINDOW_MS - (now - state.windowStart)) / 60000);
     throw new RateLimitedError(
-      `check_hostname_reputation is limited to ${HOSTNAME_REPUTATION_RATE_LIMIT_MAX} calls/hour per caller. Retry in about ${retryAfterMin} minute(s), or use a Gumroad license key (X-API-KEY) to bypass this limit.`
+      `check_hostname_reputation is limited to ${HOSTNAME_REPUTATION_RATE_LIMIT_MAX} calls/hour per caller. Retry in about ${retryAfterMin} minute(s), or use a PG1 license key (X-API-KEY) to bypass this limit.`
     );
   }
   state.count += 1;
@@ -3642,11 +3651,11 @@ async function runX402Gate(req, params, { price = X402_PRICE, description = null
   if (description) resourceInfo.description = String(description).slice(0, 200);
   const server = getX402Server();
   if (!server) {
-    return { authorized: false, paymentRequired: buildFallbackPaymentRequired(resourceInfo, 'x402 payment path is not configured on this deployment. Use a Gumroad license key (X-API-KEY) instead.') };
+    return { authorized: false, paymentRequired: buildFallbackPaymentRequired(resourceInfo, 'x402 payment path is not configured on this deployment. Use a PG1 license key (X-API-KEY header) instead: ' + PRICING_URL + '.') };
   }
   const ready = await ensureX402Initialized();
   if (!ready) {
-    return { authorized: false, paymentRequired: buildFallbackPaymentRequired(resourceInfo, 'x402 payment path temporarily unavailable. Retry, or use a Gumroad license key.') };
+    return { authorized: false, paymentRequired: buildFallbackPaymentRequired(resourceInfo, 'x402 payment path temporarily unavailable. Retry, or use a PG1 license key (X-API-KEY header): ' + PRICING_URL + '.') };
   }
 
   let requirements;
@@ -3724,6 +3733,12 @@ export function payerOfPayment(payload) {
 // A2A jobs (lib/a2aJobs): the same x402 gate at the job's own price. The
 // payment is verified here and settled only by the caller, when the job is
 // accepted to run.
+// The x402 price of one paid tool call: preflight_check has its own
+// (lib/preflight.mjs PREFLIGHT_PRICE); every other paid tool X402_PRICE.
+export function x402PriceForTool(toolName) {
+  return toolName === PREFLIGHT_TOOL ? PREFLIGHT_PRICE : X402_PRICE;
+}
+
 export async function runPricedX402Gate(req, { payment, priceUsd, description }) {
   const price = `$${Number(priceUsd).toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
   return runX402Gate(req, payment ? { _meta: { 'x402/payment': payment } } : undefined, { price, description });
@@ -3766,7 +3781,9 @@ export async function runPricedX402Gate(req, { payment, priceUsd, description })
 //   { authorized: false, licenseUnavailable: true }   Gumroad unreachable
 //   { authorized: false, licenseError }               licence key rejected
 //   { authorized: false, paymentRequired, freeLimitReached? }
-export async function resolvePaidAccess(req, { licenseKey, identifier, payment, endpoint = '/api/mcp' } = {}) {
+// `price` (optional) is the x402 price for this call (x402PriceForTool);
+// it only sets the amount of the x402 challenge, never who is authorized.
+export async function resolvePaidAccess(req, { licenseKey, identifier, payment, endpoint = '/api/mcp', price } = {}) {
   // A PG1 free key (lib/apiKeys.mjs) is for the metered checks only: on the
   // paid tools it is treated as no key, so its holder keeps the 5/day free
   // tier and the x402 path exactly as without one.
@@ -3807,7 +3824,7 @@ export async function resolvePaidAccess(req, { licenseKey, identifier, payment, 
     } catch (e) {}
   }
 
-  const x402Gate = await runX402Gate(req, payment ? { _meta: { 'x402/payment': payment } } : undefined);
+  const x402Gate = await runX402Gate(req, payment ? { _meta: { 'x402/payment': payment } } : undefined, price ? { price } : undefined);
   // P11: a verified payment's wallet is screened before anything is served
   // or settled. A match is refused outright (no 402 to retry); screening
   // that cannot run refuses for now (fail closed).
@@ -3826,7 +3843,8 @@ async function runPaymentGate(req, res, requestId, licenseKey, mcpRequestIdentif
     // Any _meta payment, even a malformed one, means "paying, not free tier";
     // runX402Gate only reads an object one.
     payment: metaPayment || undefined,
-    endpoint: '/api/mcp'
+    endpoint: '/api/mcp',
+    price: x402PriceForTool(toolName)
   });
   if (gate.licenseUnavailable) {
     res.setHeader('Retry-After', '5');
@@ -3875,8 +3893,9 @@ export function withPlanLinks(paymentRequired, meterErr = null) {
   const pr = paymentRequired && typeof paymentRequired === 'object' ? { ...paymentRequired } : {};
   const base = meterErr && meterErr.message ? meterErr.message : `Pay per check: 0.002 USD in USDC on Base. Or get 500 free checks a day with a key at ${KEYS_URL}; plans at ${PRICING_URL}.`;
   // A verification failure ("No matching payment requirements") is kept in
-  // front; a plain "Payment required" or a message naming a provider is not.
-  const prior = !meterErr && typeof pr.error === 'string' && pr.error && !/^payment required$|gumroad/i.test(pr.error) ? `${pr.error.replace(/\.$/, '')}. ` : '';
+  // front; a plain "Payment required" or a fallback pointing to a licence key
+  // (x402 not configured or unavailable, see runX402Gate) is not.
+  const prior = !meterErr && typeof pr.error === 'string' && pr.error && !/^payment required$|\blicen[cs]e key\b/i.test(pr.error) ? `${pr.error.replace(/\.$/, '')}. ` : '';
   pr.error = prior + base;
   pr.extensions = { ...(pr.extensions || {}), 'pg1-plans': { ...limitLinks(), pay_per_check_usd: PAY_PER_CHECK_USD, ...(meterErr && meterErr.meter ? { plan: meterErr.meter.plan, quota: meterErr.meter.quota, resets_at: meterErr.meter.resets_at } : {}) } };
   return pr;
@@ -4692,7 +4711,7 @@ export default async function handler(req, res) {
         if (!licenseKey) {
           return res.status(402).json({
             jsonrpc: '2.0',
-            error: { code: -32001, message: `${toolName} requires a valid Gumroad license key in X-API-KEY. Not available via x402.` },
+            error: { code: -32001, message: `${toolName} requires a valid PG1 license key in X-API-KEY. Not available via x402. Plans: ${PRICING_URL}` },
             id: requestId
           });
         }
@@ -4887,7 +4906,7 @@ export default async function handler(req, res) {
 
       const result = { content: [{ type: 'text', text: JSON.stringify(toolResult, null, 2) }] };
       if (gate.settle) {
-        const settlement = await settleAndRespondOnFailure(res, requestId, gate, pg1RequestId, callTelemetry);
+        const settlement = await settleAndRespondOnFailure(res, requestId, gate, pg1RequestId, callTelemetry, x402PriceUsd(x402PriceForTool(toolName)));
         if (!settlement) return;
         result._meta = { 'x402/payment-response': settlement };
       }

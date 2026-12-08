@@ -202,8 +202,15 @@ test('the 14 pre-existing MCP tools are byte-identical to the snapshot (names, d
   assert.equal(LEGACY_TOOLS[14].name, 'check_ip_abuse');
   assert.equal(LEGACY_TOOLS[15].name, 'check_package');
   assert.equal(new Set(TOOLS.map((t) => t.name)).size, TOOLS.length, 'no name clash');
-  const sha = crypto.createHash('sha256').update(JSON.stringify(LEGACY_TOOLS.slice(0, 14))).digest('hex');
-  assert.equal(sha, '5c06eafdfaaac4464ed1a498998d692a1747d7abbcaafb26347b66c1607a8f0a');
+  const legacyJson = JSON.stringify(LEGACY_TOOLS.slice(0, 14));
+  const sha = crypto.createHash('sha256').update(legacyJson).digest('hex');
+  assert.equal(sha, 'a969b3ff878e3305e0fc013c1c685d406c55ef1baadd1521d5e1c5c883708d4f');
+  // 1.26.1 names no payment provider: mapping the "PG1 license" wording back
+  // to the old "Gumroad license" wording gives the earlier hash, so nothing
+  // else in these tools changed.
+  assert.doesNotMatch(legacyJson, /gumroad/i);
+  const providerNamed = legacyJson.replace(/a PG1 license key in X-API-KEY\)/g, 'a Gumroad X-API-KEY license)').replace(/PG1 license (key|status)/g, 'Gumroad license $1');
+  assert.equal(crypto.createHash('sha256').update(providerNamed).digest('hex'), '5c06eafdfaaac4464ed1a498998d692a1747d7abbcaafb26347b66c1607a8f0a');
 });
 
 test('the 5 pre-existing A2A skills are unchanged; check_ip_abuse is added as the 6th, with the MCP definition', () => {
@@ -846,17 +853,17 @@ test('CORS: X-AbuseIPDB-Key is allowed on /api/mcp and /api/a2a only', async () 
 test('version 1.17.0 (check_package, after check_ip_abuse shipped in 1.16.0) on /api/mcp (GET + serverInfo), /api/a2a GET, server.json, agent card, openapi', async () => {
   const get = makeRes();
   await mcpHandler({ method: 'GET', headers: {} }, get);
-  assert.equal(get.body.version, '1.26.0');
+  assert.equal(get.body.version, '1.26.1');
   const init = makeRes();
   await mcpHandler({ method: 'POST', headers: {}, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } }, init);
-  assert.equal(init.body.result.serverInfo.version, '1.26.0');
+  assert.equal(init.body.result.serverInfo.version, '1.26.1');
   const a2aGet = makeRes();
   await a2aHandler({ method: 'GET', headers: {}, query: {} }, a2aGet);
-  assert.equal(a2aGet.body.version, '1.26.0');
+  assert.equal(a2aGet.body.version, '1.26.1');
   const read = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
-  assert.equal(read('server.json').version, '1.26.0');
-  assert.equal(read('public/.well-known/agent-card.json').version, '1.26.0');
-  assert.equal(read('public/openapi.json').info.version, '1.26.0');
+  assert.equal(read('server.json').version, '1.26.1');
+  assert.equal(read('public/.well-known/agent-card.json').version, '1.26.1');
+  assert.equal(read('public/openapi.json').info.version, '1.26.1');
 });
 
 test('docs: agent card skill, llms.txt and README carry the bring-your-own-key section with a header curl example', () => {

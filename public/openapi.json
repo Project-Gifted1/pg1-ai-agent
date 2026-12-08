@@ -2,11 +2,11 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PG1 Sovereign Threat Intelligence API",
-    "version": "1.26.0",
+    "version": "1.26.1",
     "contact": {
       "email": "gikewun@gmail.com"
     },
-    "description": "REST endpoints for PG1 Sovereign Threat Intelligence. This document only covers the plain HTTP endpoints below (GET/POST /api/ioc, POST /api/repo-trap, POST /api/swap-intent, POST /api/crypto-usage and GET /api/health); the full tool catalog is also available over two JSON-RPC transports, which are not representable as REST paths:\n\n- MCP (Model Context Protocol, Streamable HTTP JSON-RPC): https://pg1-ai-agent.vercel.app/api/mcp \n- A2A (Agent2Agent, JSON-RPC 2.0): https://pg1-ai-agent.vercel.app/api/a2a — agent card at https://pg1-ai-agent.vercel.app/.well-known/agent-card.json \n\n/api/ioc is gated by one of: a Gumroad licence key (x-api-key header), a per-call x402 v2 micropayment (PAYMENT-SIGNATURE header), or the free tier (automatic, 5 calls/day per IP shared with the paid MCP tools and A2A skills, spent before any 402; send x-free-tier: 0 to skip it).",
+    "description": "REST endpoints for PG1 Sovereign Threat Intelligence. This document only covers the plain HTTP endpoints below (GET/POST /api/ioc, POST /api/repo-trap, POST /api/swap-intent, POST /api/crypto-usage and GET /api/health); the full tool catalog is also available over two JSON-RPC transports, which are not representable as REST paths:\n\n- MCP (Model Context Protocol, Streamable HTTP JSON-RPC): https://pg1-ai-agent.vercel.app/api/mcp \n- A2A (Agent2Agent, JSON-RPC 2.0): https://pg1-ai-agent.vercel.app/api/a2a — agent card at https://pg1-ai-agent.vercel.app/.well-known/agent-card.json \n\n/api/ioc is gated by one of: a PG1 licence key (x-api-key header), a per-call x402 v2 micropayment (PAYMENT-SIGNATURE header), or the free tier (automatic, 5 calls/day per IP shared with the paid MCP tools and A2A skills, spent before any 402; send x-free-tier: 0 to skip it).",
     "x-guidance": "GET /api/ioc (optional query parameters since, type, min_score, limit) returns a STIX 2.1 bundle (application/stix+json) of CVE records from NIST NVD: STIX vulnerability objects with the CVE id and an NVD reference, no IP, domain, URL or file-hash indicators yet. It is free (CVE records from NIST NVD); does not use the 5 free paid calls a day (the operator's PG1_FEED_PAID switch can make it paid). The paid tools (CVE enrichment, threat actor profiles) are on the MCP server at /api/mcp: 0.01 USD per call in USDC on Base (eip155:8453) via x402, after 5 free paid calls a day. GET /api/health is free. POST /api/repo-trap (1.22.0) is free (60 calls/hour per caller): send a downloaded project's file listing before running anything from it; PG1 never fetches or runs anything from the project."
   },
   "externalDocs": {
@@ -1483,7 +1483,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "x-api-key",
-        "description": "Gumroad licence key. A Bearer token in the Authorization header is also accepted as an alternative."
+        "description": "PG1 licence key. A Bearer token in the Authorization header is also accepted as an alternative."
       },
       "X402Payment": {
         "type": "apiKey",

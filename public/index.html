@@ -3561,7 +3561,7 @@
     // the ERROR LOG hides FIX for them (renderErrorLogRows) and
     // suggestFixForError() refuses to run for them defensively even if
     // called directly. 'upstream' (issue #213) is server-only - a third-party
-    // data source (Alchemy, RDAP, Gumroad, etc.) being unreachable from
+    // data source (on-chain, registry or licence lookups) being unreachable from
     // api/mcp.mjs or api/a2a.mjs, never reported by the browser itself.
     const CONNECTIVITY_ERROR_CATEGORIES = new Set(['offline', 'network', 'timeout', 'upstream']);
 
