@@ -3,6 +3,31 @@
  * Endpoint: /api/mcp
  * Protocol: Model Context Protocol (MCP) over Streamable HTTP
  * Monetization: x402 (Base chain micropayments) & Gumroad license keys
+ * Version: 1.27.0 — DISCOVERY, LISTING, APIFY, APPROVALS:
+ *   (1) Bazaar: the x402 payment request of REST /api/preflight and
+ *   /api/hosting-advisor carries extensions.bazaar (input example, the
+ *   tool's input schema, an output example; GET as query parameters, POST
+ *   as a JSON body), and the MCP payment request for preflight_check and
+ *   hosting_advisor an MCP-type declaration (lib/bazaarDiscovery.mjs), so
+ *   the CDP facilitator can list them after a settled payment. Their
+ *   payment request names the tool in resource.description, and
+ *   resource.url never carries the query string (a GET's target stays out
+ *   of the payment request and any listing).
+ *   (2) A caller that sends X-Free-Tier: 0 and no licence key gets the real
+ *   402 (PAYMENT-REQUIRED header plus the x402 v2 body; Base USDC with
+ *   extra.name "USD Coin", version "2") from those REST routes on GET or
+ *   POST, with or without arguments. Callers without the header keep their
+ *   5 free calls a day.
+ *   (3) The Apify Actor's swaps input runs check_swap_intent (apify/).
+ *   (4) check_swap_intent checks token approvals: ERC-20 approve and
+ *   increaseAllowance, Permit2 approve, setApprovalForAll, and approvals in
+ *   a router multicall; new intent fields approval, expected_spender,
+ *   max_approval_amount, allow_unlimited_approval; new high reason codes
+ *   APPROVAL_SPENDER_MISMATCH, APPROVAL_UNLIMITED, APPROVAL_EXCEEDS_INTENT,
+ *   APPROVAL_NOT_REQUESTED, APPROVAL_FOR_ALL_UNEXPECTED_OPERATOR. Swap
+ *   verdicts unchanged (public/testsets/swap-intent-v1.json); v2 adds the
+ *   approval cases. Licence logic and plans unchanged.
+ *
  * Version: 1.26.1 — PRICE: preflight_check costs 0.006 USD via x402
  *   (lib/preflight.mjs PREFLIGHT_PRICE, x402PriceForTool below) on
  *   /api/mcp, /api/a2a and REST /api/preflight; every other paid tool stays
@@ -216,6 +241,7 @@ import { checkRepoTrap, REPO_TRAP_TOOL, REPO_TRAP_CODES, REPO_TRAP_MAX_FILES, RE
 import { signResult, verifySignedResult, publicJwks, addJwksLink, MCP_SIGNATURE_META, pg1Version } from '../lib/signing.mjs';
 import { cachedCheck } from '../lib/resultCache.mjs';
 import { HOSTING_DEF, HOSTING_TOOL, hostingAdvice } from '../lib/hosting/advisor.mjs';
+import { mcpDiscoveryExtensions, bazaarResourceDescription } from '../lib/bazaarDiscovery.mjs';
 import { loadHostingData } from '../lib/hosting/store.mjs';
 import { screenPayer } from '../lib/screening.mjs';
 import { notifyOperator } from '../lib/notify.mjs';
@@ -494,7 +520,7 @@ const SWAP_ADDRESS = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' };
 const SWAP_AMOUNT = { type: 'string', pattern: '^[0-9]{1,78}$' };
 export const SWAP_INTENT_DEF = {
   name: SWAP_INTENT_TOOL,
-  description: 'PG1 Sovereign Threat Intelligence: checks an unsigned swap against the owner\'s instructions BEFORE it reaches the signer. Send the EIP-1559 transaction (type 0x02, unsigned or signed) as hex and the intent: chain_id, recipient (who must receive the output) and min_amount_out (the floor, in the output token\'s smallest units) are required; router (one permitted address or a list), token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer (to resolve output sent to msg.sender), as_of (the reference time for the deadline; now by default), max_deadline_seconds and max_fee_bips are optional, and each one you give is checked. Optionally expected_sha256 of the transaction bytes. PG1 decodes the raw bytes itself (never trusts decoded fields sent alongside): the Universal Router\'s execute(bytes,bytes[],uint256) or execute(bytes,bytes[]) with V3_SWAP_EXACT_IN, V2_SWAP_EXACT_IN, SWEEP, UNWRAP_WETH, WRAP_ETH, PERMIT2_PERMIT (the permit must name the router as spender) and PAY_PORTION (interface fees, checked against max_fee_bips), following output held by the router (address(2)) to where it is swept or unwrapped; and the Aerodrome / Velodrome v2 router\'s exact-input swaps (swapExactTokensForTokens, swapExactETHForTokens, swapExactTokensForETH and their fee-on-transfer variants). Any other function or command is reported as not evaluated, never guessed. Reason codes, high: SWAP_RECIPIENT_MISMATCH, SWAP_MIN_OUT_BELOW_FLOOR (with the shortfall), SWAP_ROUTER_NOT_PERMITTED, SWAP_CHAIN_MISMATCH, SWAP_TOKEN_MISMATCH, SWAP_AMOUNT_IN_MISMATCH, SWAP_NATIVE_VALUE_MISMATCH, SWAP_DEADLINE_PASSED, SWAP_PERMIT_SPENDER_NOT_ROUTER, SWAP_OUTPUT_LEFT_IN_ROUTER (output the router still holds at the end, which anyone could sweep), SWAP_TX_DIGEST_MISMATCH; medium: SWAP_FEE_TIER_MISMATCH, SWAP_PAYER_MISMATCH, SWAP_DEADLINE_TOO_FAR, SWAP_NO_DEADLINE, SWAP_FEE_ABOVE_LIMIT; SWAP_INTENT_NOT_EVALUATED makes the status unknown. Returns verdict does_not_match, review, not_evaluated or matches_intent, one intent_checks row per field (match, mismatch or not_evaluated, with expected and actual), the decoded transaction and commands, and where each output goes. matches_intent means the transaction does what the intent asks; it does not judge the tokens, router, price or anything on chain, and is never "safe" or advice to sign. Deterministic, no network, no AI model; nothing is signed, sent or stored. Always free (60/hour per caller).',
+  description: 'PG1 Sovereign Threat Intelligence: checks an unsigned swap against the owner\'s instructions BEFORE it reaches the signer. Send the EIP-1559 transaction (type 0x02, unsigned or signed) as hex and the intent: chain_id, recipient (who must receive the output) and min_amount_out (the floor, in the output token\'s smallest units) are required; router (one permitted address or a list), token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer (to resolve output sent to msg.sender), as_of (the reference time for the deadline; now by default), max_deadline_seconds and max_fee_bips are optional, and each one you give is checked. Optionally expected_sha256 of the transaction bytes. PG1 decodes the raw bytes itself (never trusts decoded fields sent alongside): the Universal Router\'s execute(bytes,bytes[],uint256) or execute(bytes,bytes[]) with V3_SWAP_EXACT_IN, V2_SWAP_EXACT_IN, SWEEP, UNWRAP_WETH, WRAP_ETH, PERMIT2_PERMIT (the permit must name the router as spender) and PAY_PORTION (interface fees, checked against max_fee_bips), following output held by the router (address(2)) to where it is swept or unwrapped; and the Aerodrome / Velodrome v2 router\'s exact-input swaps (swapExactTokensForTokens, swapExactETHForTokens, swapExactTokensForETH and their fee-on-transfer variants). Token approvals too (1.27.0): ERC-20 approve and increaseAllowance, Permit2 approve and setApprovalForAll, sent on their own or inside a router multicall (multicall(bytes[]), multicall(uint256,bytes[]), multicall(bytes32,bytes[]); every inner call is decoded, and an inner call that is neither a supported approval nor a supported swap makes the result not evaluated). To ask for an approval, set intent approval: true (or give expected_spender or max_approval_amount); then recipient and min_amount_out are needed only if the transaction also swaps. The spender must be expected_spender (default: router), the amount at most max_approval_amount (default: amount_in), never the unlimited maximum unless allow_unlimited_approval is true, and the approved token must be token_in (judged against the intent only, never on chain). A revoke (amount 0, or setApprovalForAll(operator, false)) grants nothing and gets no finding. Any other function or command is reported as not evaluated, never guessed. Reason codes, high: SWAP_RECIPIENT_MISMATCH, SWAP_MIN_OUT_BELOW_FLOOR (with the shortfall), SWAP_ROUTER_NOT_PERMITTED, SWAP_CHAIN_MISMATCH, SWAP_TOKEN_MISMATCH, SWAP_AMOUNT_IN_MISMATCH, SWAP_NATIVE_VALUE_MISMATCH, SWAP_DEADLINE_PASSED, SWAP_PERMIT_SPENDER_NOT_ROUTER, SWAP_OUTPUT_LEFT_IN_ROUTER (output the router still holds at the end, which anyone could sweep), SWAP_TX_DIGEST_MISMATCH, APPROVAL_SPENDER_MISMATCH, APPROVAL_UNLIMITED, APPROVAL_EXCEEDS_INTENT, APPROVAL_NOT_REQUESTED (an approval the intent does not ask for), APPROVAL_FOR_ALL_UNEXPECTED_OPERATOR; medium: SWAP_FEE_TIER_MISMATCH, SWAP_PAYER_MISMATCH, SWAP_DEADLINE_TOO_FAR, SWAP_NO_DEADLINE, SWAP_FEE_ABOVE_LIMIT; SWAP_INTENT_NOT_EVALUATED makes the status unknown. Returns verdict does_not_match, review, not_evaluated or matches_intent, one intent_checks row per field (match, mismatch or not_evaluated, with expected and actual), the decoded transaction and commands, and where each output goes. matches_intent means the transaction does what the intent asks; it does not judge the tokens, router, price or anything on chain, and is never "safe" or advice to sign. Deterministic, no network, no AI model; nothing is signed, sent or stored. Always free (60/hour per caller).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -505,8 +531,8 @@ export const SWAP_INTENT_DEF = {
         description: 'The owner\'s instructions. Every field given is checked; fields left out are reported as not_evaluated.',
         properties: {
           chain_id: { type: 'integer', minimum: 1, description: 'Required. The chain the swap must be on (Base is 8453).' },
-          recipient: { ...SWAP_ADDRESS, description: 'Required. The address that must receive the output.' },
-          min_amount_out: { ...SWAP_AMOUNT, description: 'Required. The least output the owner accepts, in the output token\'s smallest units (e.g. "185000000" for 185 USDC).' },
+          recipient: { ...SWAP_ADDRESS, description: 'Required for a swap (optional when the intent asks for an approval and the transaction does not swap). The address that must receive the output.' },
+          min_amount_out: { ...SWAP_AMOUNT, description: 'Required for a swap (optional when the intent asks for an approval and the transaction does not swap). The least output the owner accepts, in the output token\'s smallest units (e.g. "185000000" for 185 USDC).' },
           router: { oneOf: [SWAP_ADDRESS, { type: 'array', items: SWAP_ADDRESS, minItems: 1, maxItems: 20 }], description: 'The permitted router address, or a list.' },
           token_in: { ...SWAP_ADDRESS, description: 'The token the swap must spend.' },
           token_out: { ...SWAP_ADDRESS, description: 'The token the swap must buy (the floor is counted in it).' },
@@ -517,9 +543,15 @@ export const SWAP_INTENT_DEF = {
           signer: { ...SWAP_ADDRESS, description: 'The signing address, to compare output the router sends to msg.sender.' },
           as_of: { type: 'string', description: 'ISO 8601 reference time for the deadline check; now by default.' },
           max_deadline_seconds: { type: 'integer', minimum: 1, description: 'The latest the deadline may be after as_of, in seconds.' },
-          max_fee_bips: { type: 'integer', minimum: 0, maximum: 10000, description: 'The most of the output, in basis points, that interface fees (PAY_PORTION) may take.' }
+          max_fee_bips: { type: 'integer', minimum: 0, maximum: 10000, description: 'The most of the output, in basis points, that interface fees (PAY_PORTION) may take.' },
+          approval: { type: 'boolean', description: 'true when the owner asks for a token approval (approve, increaseAllowance, Permit2 approve or setApprovalForAll). Giving expected_spender or max_approval_amount also asks for one. Without it, any approval in the transaction is APPROVAL_NOT_REQUESTED.' },
+          expected_spender: { ...SWAP_ADDRESS, description: 'The address an approval must name as spender (or operator); default: router.' },
+          max_approval_amount: { ...SWAP_AMOUNT, description: 'The most an approval may grant, in the token\'s smallest units; default: amount_in.' },
+          allow_unlimited_approval: { type: 'boolean', description: 'true to accept an unlimited approval (max uint256, max uint160 for Permit2, or setApprovalForAll); default false.' }
         },
-        required: ['chain_id', 'recipient', 'min_amount_out'],
+        // recipient and min_amount_out are required for a swap; an intent
+        // that asks for an approval may leave them out (lib/swapIntent.mjs).
+        required: ['chain_id'],
         additionalProperties: false
       }
     },
@@ -556,6 +588,7 @@ export const SWAP_INTENT_DEF = {
         }
       },
       not_evaluated: { type: 'array', items: { type: 'string' } },
+      approvals: { type: 'array', items: { type: 'object' }, description: 'Present when the transaction carries an approval call: where it is, the function, token, spender, amount, unlimited and revoke.' },
       rules_version: { type: 'string' },
       note: { type: 'string' },
       ...RESPONSE_META_OUTPUT_PROPERTIES
@@ -3619,7 +3652,9 @@ function ensureExpressCompat(req) {
 function buildX402ResourceInfo(req) {
   ensureExpressCompat(req);
   return {
-    url: `${req.protocol}://${req.headers.host || ''}${req.originalUrl}`,
+    // 1.27.0: without the query string, so a GET's arguments (a wallet, a
+    // domain) never reach the payment request or a Bazaar listing.
+    url: `${req.protocol}://${req.headers.host || ''}${String(req.originalUrl).split('?')[0]}`,
     description: X402_RESOURCE_DESCRIPTION,
     mimeType: X402_RESOURCE_MIME_TYPE
   };
@@ -3645,8 +3680,8 @@ export function __setX402GateForTests(fn) {
   x402GateOverride = fn || null;
 }
 
-async function runX402Gate(req, params, { price = X402_PRICE, description = null } = {}) {
-  if (x402GateOverride) return x402GateOverride(req, params, { price, description });
+async function runX402Gate(req, params, { price = X402_PRICE, description = null, extensions } = {}) {
+  if (x402GateOverride) return x402GateOverride(req, params, { price, description, extensions });
   const resourceInfo = buildX402ResourceInfo(req);
   if (description) resourceInfo.description = String(description).slice(0, 200);
   const server = getX402Server();
@@ -3675,20 +3710,20 @@ async function runX402Gate(req, params, { price = X402_PRICE, description = null
       try {
         paymentPayload = decodePaymentSignatureHeader(String(rawHeader));
       } catch (e) {
-        const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'Malformed payment signature.');
+        const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'Malformed payment signature.', extensions);
         return { authorized: false, paymentRequired };
       }
     }
   }
 
   if (!paymentPayload) {
-    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'Payment required');
+    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'Payment required', extensions);
     return { authorized: false, paymentRequired };
   }
 
   const matchingRequirements = server.findMatchingRequirements(requirements, paymentPayload);
   if (!matchingRequirements) {
-    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'No matching payment requirements', undefined, undefined, paymentPayload);
+    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'No matching payment requirements', extensions, undefined, paymentPayload);
     return { authorized: false, paymentRequired };
   }
 
@@ -3696,11 +3731,11 @@ async function runX402Gate(req, params, { price = X402_PRICE, description = null
   try {
     verifyResult = await server.verifyPayment(paymentPayload, matchingRequirements);
   } catch (e) {
-    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'Payment verification failed: ' + e.message, undefined, undefined, paymentPayload);
+    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, 'Payment verification failed: ' + e.message, extensions, undefined, paymentPayload);
     return { authorized: false, paymentRequired };
   }
   if (!verifyResult.isValid) {
-    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, verifyResult.invalidReason || 'Payment verification failed', undefined, undefined, paymentPayload);
+    const paymentRequired = await server.createPaymentRequiredResponse(requirements, resourceInfo, verifyResult.invalidReason || 'Payment verification failed', extensions, undefined, paymentPayload);
     return { authorized: false, paymentRequired };
   }
 
@@ -3708,7 +3743,7 @@ async function runX402Gate(req, params, { price = X402_PRICE, description = null
     authorized: true,
     payer: payerOfPayment(paymentPayload),
     settle: () => server.settlePayment(paymentPayload, matchingRequirements),
-    settlementFailurePaymentRequired: (message) => server.createPaymentRequiredResponse(requirements, resourceInfo, message, undefined, undefined, paymentPayload)
+    settlementFailurePaymentRequired: (message) => server.createPaymentRequiredResponse(requirements, resourceInfo, message, extensions, undefined, paymentPayload)
   };
 }
 
@@ -3783,7 +3818,13 @@ export async function runPricedX402Gate(req, { payment, priceUsd, description })
 //   { authorized: false, paymentRequired, freeLimitReached? }
 // `price` (optional) is the x402 price for this call (x402PriceForTool);
 // it only sets the amount of the x402 challenge, never who is authorized.
-export async function resolvePaidAccess(req, { licenseKey, identifier, payment, endpoint = '/api/mcp', price } = {}) {
+// `extensions` (1.27.0): x402 extensions declared on the payment request,
+// such as the Bazaar discovery details (lib/bazaarDiscovery.mjs). They only
+// change what an unpaid caller is shown; who pays is unchanged.
+// `description` (1.27.0): the payment request's resource description for a
+// tool that has its own (preflight_check, hosting_advisor); likewise display
+// only.
+export async function resolvePaidAccess(req, { licenseKey, identifier, payment, endpoint = '/api/mcp', price, extensions, description } = {}) {
   // A PG1 free key (lib/apiKeys.mjs) is for the metered checks only: on the
   // paid tools it is treated as no key, so its holder keeps the 5/day free
   // tier and the x402 path exactly as without one.
@@ -3824,7 +3865,8 @@ export async function resolvePaidAccess(req, { licenseKey, identifier, payment, 
     } catch (e) {}
   }
 
-  const x402Gate = await runX402Gate(req, payment ? { _meta: { 'x402/payment': payment } } : undefined, price ? { price } : undefined);
+  const gateOptions = price || extensions || description ? { ...(price ? { price } : {}), ...(extensions ? { extensions } : {}), ...(description ? { description } : {}) } : undefined;
+  const x402Gate = await runX402Gate(req, payment ? { _meta: { 'x402/payment': payment } } : undefined, gateOptions);
   // P11: a verified payment's wallet is screened before anything is served
   // or settled. A match is refused outright (no 402 to retry); screening
   // that cannot run refuses for now (fail closed).
@@ -3844,7 +3886,11 @@ async function runPaymentGate(req, res, requestId, licenseKey, mcpRequestIdentif
     // runX402Gate only reads an object one.
     payment: metaPayment || undefined,
     endpoint: '/api/mcp',
-    price: x402PriceForTool(toolName)
+    price: x402PriceForTool(toolName),
+    // 1.27.0: Bazaar discovery details on the payment request for the tools
+    // that have them (preflight_check, hosting_advisor); none for the rest.
+    extensions: mcpDiscoveryExtensions(toolName),
+    description: bazaarResourceDescription(toolName)
   });
   if (gate.licenseUnavailable) {
     res.setHeader('Retry-After', '5');

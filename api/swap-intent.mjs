@@ -1,4 +1,5 @@
-// REST mirror of the check_swap_intent tool (lib/swapIntent.mjs, 1.25.0).
+// REST mirror of the check_swap_intent tool (lib/swapIntent.mjs, 1.25.0;
+// token approvals 1.27.0).
 //
 //   POST /api/swap-intent  { transaction, intent: { chain_id, recipient, min_amount_out, ... }, expected_sha256? }
 //
@@ -21,7 +22,7 @@ import { invalidInputMessage } from '../lib/invalidInput.mjs';
 export const config = { maxDuration: 10 };
 
 const ENDPOINT = '/api/swap-intent';
-export const SWAP_INTENT_USAGE = 'POST a JSON body with transaction (the EIP-1559 transaction as 0x hex, unsigned or signed) and intent { chain_id, recipient, min_amount_out, and optionally router, token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer, as_of, max_deadline_seconds }, and optionally expected_sha256. Example: {"transaction":"0x02f9...","intent":{"chain_id":8453,"recipient":"0x2222222222222222222222222222222222222222","min_amount_out":"180000000"}}';
+export const SWAP_INTENT_USAGE = 'POST a JSON body with transaction (the EIP-1559 transaction as 0x hex, unsigned or signed) and intent { chain_id, recipient, min_amount_out, and optionally router, token_in, token_out, amount_in, native_value, fee_tier, payer_is_user, signer, as_of, max_deadline_seconds, max_fee_bips }, and optionally expected_sha256. For a token approval (approve, increaseAllowance, Permit2 approve, setApprovalForAll, also inside a router multicall) set intent.approval to true, with optional expected_spender, max_approval_amount and allow_unlimited_approval; recipient and min_amount_out are then needed only if the transaction also swaps. Example: {"transaction":"0x02f9...","intent":{"chain_id":8453,"recipient":"0x2222222222222222222222222222222222222222","min_amount_out":"180000000"}}';
 
 export default async function swapIntentHandler(req, res) {
   const requestId = crypto.randomUUID();

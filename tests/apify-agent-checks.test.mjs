@@ -55,3 +55,56 @@ test('summaries: honest wording, never "safe"', () => {
   assert.match(cases[4].summary, /CVSS 10 CRITICAL, on the known exploited list/);
   for (const c of cases) assert.doesNotMatch(JSON.stringify(c), /\bsafe\b/i);
 });
+
+test('swaps: test-set cases plan as check_swap_intent; bad items are input errors; summary uses reason codes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const set = JSON.parse(readFileSync(new URL('../public/testsets/swap-intent-v1.json', import.meta.url), 'utf8'));
+  const c = set.cases[0];
+  const p = planChecks({ swaps: [c, JSON.stringify(c), { transaction: 'nope', intent: c.intent }, { transaction: c.transaction, intent: { chain_id: 8453 } }, 'not json'] });
+  assert.equal(p.length, 5);
+  assert.ok(p.every((x) => x.tool === 'check_swap_intent'));
+  assert.deepEqual(p[0].arguments, { transaction: c.transaction, intent: c.intent });
+  assert.equal(p[0].target, c.id);
+  assert.deepEqual(p[1].arguments, p[0].arguments);
+  assert.equal(p[2].arguments, null); assert.equal(p[3].arguments, null); assert.equal(p[4].arguments, null);
+  assert.deepEqual(summarise('check_swap_intent', { verdict: 'does_not_match', reasons: [{ code: 'SWAP_RECIPIENT_MISMATCH' }, { code: 'SWAP_MIN_OUT_BELOW_FLOOR' }] }), { verdict: 'does_not_match', summary: 'SWAP_RECIPIENT_MISMATCH, SWAP_MIN_OUT_BELOW_FLOOR' });
+  assert.equal(summarise('check_swap_intent', { verdict: 'matches_intent' }).verdict, 'matches_intent');
+  assert.doesNotMatch(summarise('check_swap_intent', { verdict: 'matches_intent' }).summary, /safe/i);
+  const rows = [];
+  await runChecks(p.slice(2, 3), { fetchImpl: async () => { throw new Error('should not call'); }, concurrency: 1, onRow: async (r) => { rows.push(r); return {}; } });
+  assert.match(rows[0].error, /Input not understood/);
+});
+
+test('swaps: every public test-set case gives the expected verdict through the real checker', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { checkSwapIntent } = await import('../lib/swapIntent.mjs');
+  const set = JSON.parse(readFileSync(new URL('../public/testsets/swap-intent-v1.json', import.meta.url), 'utf8'));
+  for (const c of set.cases) {
+    const [plan] = planChecks({ swaps: [c] });
+    assert.ok(plan.arguments, c.id);
+    const r = checkSwapIntent(plan.arguments, { log: () => {} });
+    assert.equal(summarise('check_swap_intent', r).verdict, c.expected_verdict, c.id);
+  }
+});
+
+test('swaps (1.27.0): approval intents pass through with their new fields, and every v2 test-set case gives the expected verdict', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { checkSwapIntent } = await import('../lib/swapIntent.mjs');
+  const set = JSON.parse(readFileSync(new URL('../public/testsets/swap-intent-v2.json', import.meta.url), 'utf8'));
+  for (const c of set.cases) {
+    const [plan] = planChecks({ swaps: [c] });
+    assert.ok(plan.arguments, c.id);
+    assert.deepEqual(plan.arguments.intent, c.intent, `${c.id}: the intent is passed on as given`);
+    const r = checkSwapIntent(plan.arguments, { log: () => {} });
+    assert.equal(summarise('check_swap_intent', r).verdict, c.expected_verdict, c.id);
+  }
+  const approval = set.cases.find((c) => c.id === 'A12');
+  assert.equal(approval.intent.allow_unlimited_approval, true);
+  assert.equal(planChecks({ swaps: [approval] })[0].arguments.intent.allow_unlimited_approval, true);
+  // Without an approval request, recipient and min_amount_out stay required.
+  assert.equal(planChecks({ swaps: [{ transaction: approval.transaction, intent: { chain_id: 8453, approval: false, expected_spender: approval.intent.router } }] })[0].arguments, null);
+  assert.ok(planChecks({ swaps: [{ transaction: approval.transaction, intent: { chain_id: 8453, expected_spender: approval.intent.router } }] })[0].arguments);
+  const readme = readFileSync(new URL('../apify/pg1-agent-checks/README.md', import.meta.url), 'utf8');
+  for (const f of ['approval', 'expected_spender', 'max_approval_amount', 'allow_unlimited_approval', 'swap-intent-v2.json']) assert.ok(readme.includes(f), f);
+  assert.doesNotMatch(readme, new RegExp('\\bsa' + 'fe\\b', 'i'));
+});

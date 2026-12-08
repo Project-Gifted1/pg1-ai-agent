@@ -302,3 +302,195 @@ test('output left in the router never matches: no sweep, or a sweep back to the 
   assert.notEqual(unresolved.verdict, 'matches_intent');
   assert.equal(unresolved.intent_checks.find((x) => x.check === 'recipient').result, 'not_evaluated');
 });
+
+// ---- token approvals (1.27.0) ----
+const T = await import('../scripts/swap-intent-testset.mjs');
+const MAX256 = (1n << 256n) - 1n;
+const MAX160 = (1n << 160n) - 1n;
+const PERMIT2 = '0x' + 'd2'.repeat(20);
+const COLLECTION = '0x' + 'c9'.repeat(20);
+const APPROVE_INTENT = { chain_id: 8453, approval: true, router: ROUTER, token_in: WETH, max_approval_amount: '100000000000000000', as_of: AS_OF };
+const approveTx = (data, to = WETH) => tx({ to, data });
+// The word PG1 never uses in a verdict, built at runtime.
+const FORBIDDEN_WORD = new RegExp('\\bsa' + 'fe\\b', 'i');
+
+test('approvals: every APPROVAL_ code is registered as high, and listed in SWAP_INTENT_CODES', async () => {
+  const { SWAP_INTENT_SEVERITY } = await import('../lib/swapIntent.mjs');
+  for (const c of ['APPROVAL_SPENDER_MISMATCH', 'APPROVAL_UNLIMITED', 'APPROVAL_EXCEEDS_INTENT', 'APPROVAL_NOT_REQUESTED', 'APPROVAL_FOR_ALL_UNEXPECTED_OPERATOR']) {
+    assert.ok(SWAP_INTENT_CODES.includes(c), c);
+    assert.ok(REASON_CODES[c], c);
+    assert.equal(SWAP_INTENT_SEVERITY[c], 'high', c);
+    assert.doesNotMatch(REASON_CODES[c], FORBIDDEN_WORD);
+  }
+});
+
+test('approve(router, bounded): matches_intent with an intent_checks row per approval check; recipient and floor not needed', () => {
+  const r = run(approveTx(T.approveCall(ROUTER, 10n ** 17n)), APPROVE_INTENT);
+  assert.equal(r.verdict, 'matches_intent', JSON.stringify(r.findings) + JSON.stringify(r.not_evaluated));
+  assert.equal(r.call.function, 'approve(address,uint256)');
+  assert.deepEqual(r.approvals, [{ where: 'call', function: 'approve(address,uint256)', token: WETH, spender: ROUTER, amount: '100000000000000000', unlimited: false, revoke: false }]);
+  for (const check of ['approval_requested', 'approval_spender', 'approval_amount', 'approval_token']) assert.equal(r.intent_checks.find((c) => c.check === check).result, 'match', check);
+  assert.equal(r.intent_checks.find((c) => c.check === 'router').result, 'not_evaluated', 'the approval call goes to the token, not a router');
+});
+
+test('approval findings: wrong spender, unlimited, above the maximum, above amount_in, unknown token', () => {
+  assert.deepEqual(codes(run(approveTx(T.approveCall(OTHER_ROUTER, 1n)), APPROVE_INTENT)), ['APPROVAL_SPENDER_MISMATCH']);
+  assert.equal(run(approveTx(T.approveCall(OTHER_ROUTER, 1n)), APPROVE_INTENT).intent_checks.find((c) => c.check === 'approval_spender').result, 'mismatch');
+  assert.deepEqual(codes(run(approveTx(T.approveCall(ROUTER, MAX256)), APPROVE_INTENT)), ['APPROVAL_UNLIMITED']);
+  assert.deepEqual(codes(run(approveTx(T.approveCall(ROUTER, 10n ** 17n + 1n)), APPROVE_INTENT)), ['APPROVAL_EXCEEDS_INTENT']);
+  const byAmountIn = { chain_id: 8453, approval: true, router: ROUTER, token_in: WETH, amount_in: '5' };
+  assert.deepEqual(codes(run(approveTx(T.approveCall(ROUTER, 6n, '39509351')), byAmountIn)), ['APPROVAL_EXCEEDS_INTENT']);
+  assert.equal(run(approveTx(T.approveCall(ROUTER, 5n, '39509351')), byAmountIn).verdict, 'matches_intent');
+  const unknown = run(approveTx(T.approveCall(ROUTER, 1n), '0x' + 'e9'.repeat(20)), APPROVE_INTENT);
+  assert.deepEqual(codes(unknown), ['SWAP_TOKEN_MISMATCH']);
+  assert.equal(unknown.verdict, 'does_not_match');
+  for (const r of [unknown, run(approveTx(T.approveCall(ROUTER, MAX256)), APPROVE_INTENT)]) assert.equal(r.status, 'flagged');
+});
+
+test('approvals: expected_spender overrides the router; allow_unlimited_approval accepts the maximum', () => {
+  const SPENDER = '0x' + '5e'.repeat(20);
+  assert.equal(run(approveTx(T.approveCall(SPENDER, 1n)), { ...APPROVE_INTENT, expected_spender: SPENDER }).verdict, 'matches_intent');
+  assert.deepEqual(codes(run(approveTx(T.approveCall(ROUTER, 1n)), { ...APPROVE_INTENT, expected_spender: SPENDER })), ['APPROVAL_SPENDER_MISMATCH']);
+  assert.equal(run(approveTx(T.approveCall(ROUTER, MAX256)), { ...APPROVE_INTENT, allow_unlimited_approval: true }).verdict, 'matches_intent');
+  // Giving expected_spender alone asks for an approval.
+  const implicit = { chain_id: 8453, expected_spender: ROUTER, token_in: WETH, max_approval_amount: '10' };
+  assert.equal(run(approveTx(T.approveCall(ROUTER, 10n)), implicit).verdict, 'matches_intent');
+  // approval: false wins over the other fields.
+  assert.deepEqual(codes(run(approveTx(T.approveCall(ROUTER, 10n)), { ...implicit, approval: false, recipient: OWNER, min_amount_out: '1' })), ['APPROVAL_NOT_REQUESTED']);
+});
+
+test('approvals fail closed: no spender, no bound or no token in the intent is not_evaluated, never matches_intent', () => {
+  const noSpender = run(approveTx(T.approveCall(ROUTER, 1n)), { chain_id: 8453, approval: true, token_in: WETH, max_approval_amount: '10' });
+  assert.equal(noSpender.verdict, 'not_evaluated');
+  assert.match(noSpender.not_evaluated.join(' '), /expected_spender/);
+  const noBound = run(approveTx(T.approveCall(ROUTER, 1n)), { chain_id: 8453, approval: true, router: ROUTER, token_in: WETH });
+  assert.equal(noBound.verdict, 'not_evaluated');
+  assert.match(noBound.not_evaluated.join(' '), /max_approval_amount/);
+  const noToken = run(approveTx(T.approveCall(ROUTER, 1n)), { chain_id: 8453, approval: true, router: ROUTER, max_approval_amount: '10' });
+  assert.equal(noToken.verdict, 'not_evaluated');
+  assert.match(noToken.not_evaluated.join(' '), /token_in/);
+  assert.equal(noToken.status, 'unknown');
+});
+
+test('an approval the intent does not ask for: APPROVAL_NOT_REQUESTED, on its own or inside a multicall', () => {
+  assert.deepEqual(codes(run(approveTx(T.approveCall(ROUTER, 1n)))), ['APPROVAL_NOT_REQUESTED']);
+  const hidden = run(tx({ data: T.multicall([T.aerodrome('cac88ea9', { routes: [[WETH, USDC, false]] }), T.approveCall(OTHER_ROUTER, MAX256)], { deadline: DEADLINE }) }), AERO_INTENT);
+  assert.deepEqual(codes(hidden), ['APPROVAL_NOT_REQUESTED']);
+  assert.equal(hidden.verdict, 'does_not_match');
+  assert.equal(hidden.approvals[0].where, 'inner call 1');
+  assert.equal(hidden.call.function, 'multicall(uint256,bytes[])');
+});
+
+test('Permit2 approve: the token is its token argument; the max uint160 is unlimited', () => {
+  const ok = run(approveTx(T.permit2ApproveCall(WETH, ROUTER, 10n ** 17n), PERMIT2), APPROVE_INTENT);
+  assert.equal(ok.verdict, 'matches_intent', JSON.stringify(ok.findings));
+  assert.equal(ok.approvals[0].token, WETH);
+  assert.ok(ok.approvals[0].expiration);
+  assert.deepEqual(codes(run(approveTx(T.permit2ApproveCall(WETH, ROUTER, MAX160), PERMIT2), APPROVE_INTENT)), ['APPROVAL_UNLIMITED']);
+  assert.deepEqual(codes(run(approveTx(T.permit2ApproveCall(USDC, ROUTER, 1n), PERMIT2), APPROVE_INTENT)), ['SWAP_TOKEN_MISMATCH']);
+});
+
+test('setApprovalForAll: an unexpected operator is flagged; true is unlimited; false is a revoke with no finding', () => {
+  const intent = { ...APPROVE_INTENT, token_in: COLLECTION };
+  const bad = run(approveTx(T.setApprovalForAllCall(LOOKALIKE, true), COLLECTION), intent);
+  assert.ok(codes(bad).includes('APPROVAL_FOR_ALL_UNEXPECTED_OPERATOR'));
+  assert.equal(bad.verdict, 'does_not_match');
+  assert.equal(bad.intent_checks.find((c) => c.check === 'approval_operator').result, 'mismatch');
+  assert.deepEqual(codes(run(approveTx(T.setApprovalForAllCall(ROUTER, true), COLLECTION), intent)), ['APPROVAL_UNLIMITED']);
+  assert.equal(run(approveTx(T.setApprovalForAllCall(ROUTER, true), COLLECTION), { ...intent, allow_unlimited_approval: true }).verdict, 'matches_intent');
+  const revoke = run(approveTx(T.setApprovalForAllCall(LOOKALIKE, false), COLLECTION), intent);
+  assert.deepEqual(codes(revoke), []);
+  assert.equal(revoke.approvals[0].revoke, true);
+  assert.equal(revoke.verdict, 'matches_intent');
+  // A revoke without an approval intent is not a finding either; a swap intent then finds no swap.
+  const revokeSwapIntent = run(approveTx(T.approveCall(LOOKALIKE, 0n)));
+  assert.deepEqual(codes(revokeSwapIntent), []);
+  assert.equal(revokeSwapIntent.verdict, 'not_evaluated');
+});
+
+test('multicall: all three forms decode; an unsupported or nested inner call is not_evaluated, never a match', () => {
+  const swap = T.aerodrome('cac88ea9', { routes: [[WETH, USDC, false]] });
+  for (const form of [{}, { deadline: DEADLINE }, { previousBlockhash: '0x' + '5a'.repeat(32) }]) {
+    const r = run(tx({ data: T.multicall([swap], form) }), AERO_INTENT);
+    assert.equal(r.verdict, 'matches_intent', JSON.stringify(form) + JSON.stringify(r.not_evaluated));
+  }
+  const unsupported = run(tx({ data: T.multicall([swap, T.transferCall(LOOKALIKE, 1n)]) }), AERO_INTENT);
+  assert.equal(unsupported.verdict, 'not_evaluated');
+  assert.match(unsupported.not_evaluated.join(' '), /inner call 1: function 0xa9059cbb/);
+  const nested = run(tx({ data: T.multicall([T.multicall([swap])]) }), AERO_INTENT);
+  assert.equal(nested.verdict, 'not_evaluated');
+  const twoSwaps = run(tx({ data: T.multicall([swap, swap]) }), AERO_INTENT);
+  assert.equal(twoSwaps.verdict, 'not_evaluated');
+  // The earlier deadline counts: a multicall deadline already passed.
+  assert.deepEqual(codes(run(tx({ data: T.multicall([swap], { deadline: DEADLINE - 600 }) }), AERO_INTENT)), ['SWAP_DEADLINE_PASSED']);
+  // An approval among the inner calls with an approval intent is checked; the swap needs recipient and floor.
+  const both = run(tx({ data: T.multicall([T.approveCall(ROUTER, 1n), swap]) }), { ...APPROVE_INTENT, token_in: ROUTER });
+  assert.equal(both.verdict, 'not_evaluated');
+  assert.match(both.not_evaluated.join(' '), /send intent.recipient and intent.min_amount_out/);
+});
+
+test('approval intent fields are validated; recipient and min_amount_out stay required for a swap intent', () => {
+  const bad = (intent, field) => assert.throws(() => run(approveTx(T.approveCall(ROUTER, 1n)), intent), (e) => e.code === 'invalid_input' && e.field === field);
+  bad({ ...APPROVE_INTENT, approval: 'yes' }, 'intent.approval');
+  bad({ ...APPROVE_INTENT, expected_spender: '0x12' }, 'intent.expected_spender');
+  bad({ ...APPROVE_INTENT, max_approval_amount: '-1' }, 'intent.max_approval_amount');
+  bad({ ...APPROVE_INTENT, allow_unlimited_approval: 1 }, 'intent.allow_unlimited_approval');
+  bad({ chain_id: 8453, recipient: OWNER }, 'intent.min_amount_out');
+  // A malformed approval call is invalid input.
+  assert.throws(() => run(approveTx(Buffer.from('095ea7b3' + '00'.repeat(20), 'hex')), APPROVE_INTENT), (e) => e.code === 'invalid_input');
+  assert.throws(() => run(approveTx(T.permit2ApproveCall(WETH, ROUTER, MAX160 + 1n), PERMIT2), APPROVE_INTENT), (e) => e.code === 'invalid_input');
+});
+
+test('approvals: no forbidden wording, and the swap-only output shape is unchanged (no approvals key)', () => {
+  const r = run(approveTx(T.approveCall(OTHER_ROUTER, MAX256)), APPROVE_INTENT);
+  assert.doesNotMatch(JSON.stringify(r), FORBIDDEN_WORD);
+  assert.equal('approvals' in run(tx({ data: execute([0x00], [v3Input()]) })), false);
+  assert.ok(['matches_intent', 'review', 'does_not_match', 'not_evaluated'].includes(r.verdict));
+});
+
+test('MCP: the intent schema lists the approval fields; recipient and min_amount_out are described as required for a swap', async () => {
+  const mcp = await import('../api/mcp.mjs');
+  const props = mcp.SWAP_INTENT_DEF.inputSchema.properties.intent.properties;
+  for (const f of ['approval', 'expected_spender', 'max_approval_amount', 'allow_unlimited_approval']) assert.ok(props[f], f);
+  assert.match(props.recipient.description, /^Required for a swap/);
+  for (const c of ['APPROVAL_SPENDER_MISMATCH', 'APPROVAL_UNLIMITED', 'APPROVAL_EXCEEDS_INTENT', 'APPROVAL_NOT_REQUESTED', 'APPROVAL_FOR_ALL_UNEXPECTED_OPERATOR']) assert.ok(mcp.SWAP_INTENT_DEF.description.includes(c), c);
+  assert.match(mcp.SWAP_INTENT_DEF.description, /Always free \(60\/hour per caller\)/);
+  const r = await mcp.runReadOnlyTool('check_swap_intent', { transaction: approveTx(T.approveCall(ROUTER, 1n)), intent: APPROVE_INTENT }, { identifier: 'test-approval' });
+  assert.equal(r.verdict, 'matches_intent');
+});
+
+test('REST /api/swap-intent: a licence holder (partner licence included) is never charged or challenged, past the 60/hour cap too', async (t) => {
+  const crypto = await import('node:crypto');
+  const mcp = await import('../api/mcp.mjs');
+  const { __clearLicenceCachesForTests } = await import('../lib/paymentGate.mjs');
+  const { default: handler } = await import('../api/swap-intent.mjs');
+  // Built at runtime so secret scanners do not flag a key-shaped literal.
+  const LIC = ['TEST', 'LICENCE', String(Date.now() % 1e6)].join('-');
+  const PARTNER = ['TEST', 'PARTNER', 'UNLIMITED', String(Date.now() % 1e6)].join('-');
+  const saved = { fetch: global.fetch, env: { ...process.env } };
+  const seen = { x402: 0, freeTier: 0 };
+  Object.assign(process.env, { GUMROAD_PRODUCT_ID: 'test-product', PG1_PARTNER_LICENCE_HASHES: crypto.createHash('sha256').update(PARTNER).digest('hex') });
+  global.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('licenses/verify')) { const key = new URLSearchParams(String(opts.body)).get('license_key'); return new Response(JSON.stringify([LIC, PARTNER].includes(key) ? { success: true, purchase: {} } : { success: false }), { status: 200 }); }
+    if (u.includes('free_tier_usage')) seen.freeTier += 1;
+    return new Response('[]', { status: 200 });
+  };
+  mcp.__setX402GateForTests(async () => { seen.x402 += 1; return { authorized: false, paymentRequired: { x402Version: 2, accepts: [] } }; });
+  t.after(() => { global.fetch = saved.fetch; process.env = saved.env; mcp.__setX402GateForTests(null); mcp.resetSwapIntentRateLimit(); __clearLicenceCachesForTests(); });
+  const call = (headers, body) => new Promise((resolve) => {
+    const res = { headers: {}, statusCode: 0, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.statusCode = c; return this; }, json(b) { resolve({ status: this.statusCode, body: b, headers: this.headers }); return this; }, end() { resolve({ status: this.statusCode, headers: this.headers }); return this; } };
+    handler({ method: 'POST', body, headers: { 'x-forwarded-for': '198.51.100.77', ...headers }, socket: { remoteAddress: '198.51.100.77' } }, res);
+  });
+  for (const key of [LIC, PARTNER]) {
+    mcp.resetSwapIntentRateLimit();
+    for (let k = 0; k < 65; k++) {
+      const r = await call({ 'x-api-key': key, 'x-free-tier': '0' }, { transaction: approveTx(T.approveCall(ROUTER, 1n)), intent: APPROVE_INTENT });
+      assert.equal(r.status, 200, `${k}: ${JSON.stringify(r.body).slice(0, 200)}`);
+      assert.equal(r.body.verdict, 'matches_intent');
+      assert.equal(r.headers['PAYMENT-REQUIRED'], undefined);
+    }
+  }
+  assert.equal(seen.x402, 0, 'no payment gate');
+  assert.equal(seen.freeTier, 0, 'no free tier');
+});
