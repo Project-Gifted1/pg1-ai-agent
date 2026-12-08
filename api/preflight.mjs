@@ -7,13 +7,18 @@
 // PREFLIGHT_PRICE), a licence key (X-API-KEY), or the shared 5/day free
 // tier first.
 // An unpaid call gets 402 with the PAYMENT-REQUIRED header and the payment
-// request as the body. A paid result carries a top-level `signature`
-// (lib/signing.mjs); x402 settles only after the checks ran.
+// request as the body, with the x402 Bazaar discovery details (input
+// example, input schema, output example; lib/bazaarDiscovery.mjs) in
+// `extensions.bazaar` (1.27.0). A caller that sends X-Free-Tier: 0 and no
+// licence key gets that 402 on GET or POST even without arguments. A paid
+// result carries a top-level `signature` (lib/signing.mjs); x402 settles
+// only after the checks ran.
 
 import crypto from 'node:crypto';
 import { resolvePaidAccess, STANDARD_TOOL_HANDLERS, recordToolError, requestCallerHash, x402PriceForTool } from './mcp.mjs';
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from '@x402/core/http';
-import { getRequestIdentifier, setFreeTierHeaders } from '../lib/freeTier.mjs';
+import { getRequestIdentifier, setFreeTierHeaders, freeTierWanted } from '../lib/freeTier.mjs';
+import { restDiscoveryExtensions, bazaarResourceDescription } from '../lib/bazaarDiscovery.mjs';
 import { PREFLIGHT_TOOL } from '../lib/preflight.mjs';
 import { signResult, addJwksLink } from '../lib/signing.mjs';
 import { recordTelemetry } from '../lib/telemetry.mjs';
@@ -52,14 +57,19 @@ export function makePaidRestHandler({ tool, endpoint, argsFrom, usage }) {
       return res.status(405).json({ error: 'method not allowed', request_id: requestId });
     }
     const args = argsFrom(req);
-    if (!args) return res.status(400).json({ error: 'invalid_input', message: usage, request_id: requestId });
+    const usageError = () => res.status(400).json({ error: 'invalid_input', message: usage, request_id: requestId });
+    // 1.27.0: a caller that opted out of the free tier (X-Free-Tier: 0, or a
+    // scanner by its User-Agent) and sends no licence key gets the payment
+    // request even without arguments, so a listing check's bare GET or POST
+    // sees the real 402. Everyone else gets the usage error as before.
+    if (!args && (req.headers['x-api-key'] || freeTierWanted(req.headers))) return usageError();
 
     const startedAt = Date.now();
     const telemetry = { status: 'ok', paymentType: 'none' };
     try {
       const licenseKey = req.headers['x-api-key'];
       const identifier = getRequestIdentifier(req);
-      const gate = await resolvePaidAccess(req, { licenseKey, identifier, endpoint, price: x402PriceForTool(tool) });
+      const gate = await resolvePaidAccess(req, { licenseKey, identifier, endpoint, price: x402PriceForTool(tool), extensions: restDiscoveryExtensions(tool, req.method), description: bazaarResourceDescription(tool) });
       telemetry.paymentType = !gate.authorized ? 'none' : gate.settle ? 'x402' : gate.consumeFreeTier ? 'free_tier' : 'license';
       if (gate.licenseUnavailable) {
         res.setHeader('Retry-After', '5');
@@ -80,6 +90,12 @@ export function makePaidRestHandler({ tool, endpoint, argsFrom, usage }) {
         telemetry.status = gate.freeLimitReached ? 'free_limit_reached' : 'payment_required';
         res.setHeader('PAYMENT-REQUIRED', encodePaymentRequiredHeader(gate.paymentRequired));
         return res.status(402).json(gate.paymentRequired);
+      }
+      // Authorized but no arguments: nothing runs, nothing is settled or
+      // counted.
+      if (!args) {
+        telemetry.status = 'client_error';
+        return usageError();
       }
 
       let result;

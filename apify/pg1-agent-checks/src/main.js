@@ -8,7 +8,7 @@ await Actor.init();
 const input = (await Actor.getInput()) || {};
 const plan = planChecks(input);
 if (!plan.length) {
-  await Actor.exit('Nothing to check: add at least one agent message, package, wallet, hostname or CVE id.');
+  await Actor.exit('Nothing to check: add at least one agent message, package, wallet, hostname, CVE id or swap.');
 }
 // PG1 access for this Actor (set as a secret environment variable on the
 // Actor, never in the input): without it PG1's anonymous free tier applies.
