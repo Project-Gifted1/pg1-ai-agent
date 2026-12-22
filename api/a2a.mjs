@@ -84,6 +84,7 @@
  * TaskNotFoundError (tasks are not persisted).
  */
 
+import { SITE_ORIGIN } from '../lib/siteUrl.mjs';
 import {
   TOOLS,
   STANDARD_TOOL_HANDLERS,
@@ -464,7 +465,7 @@ export function introText() {
     `Paid skills (${x402PriceUsd(X402_PRICE)} USD per call, ${PREFLIGHT_TOOL} ${x402PriceUsd(PREFLIGHT_PRICE)} USD, after 5 free calls a day per caller): ${A2A_PAID_SKILL_NAMES.join(', ')}. Paid jobs: ${JOB_SKILL} (quoted first). Commissioned tools: ${FOUNDRY_SKILL}.`,
     `To call a skill, send a DataPart {"skill": "<skill name>", "arguments": {...}}, e.g. {"skill": "check_domain_age", "arguments": {"domain": "example.com"}}.`,
     `To pay: x402 v2 over the a2a-x402 extension (a paid skill called without payment answers with the x402 requirements; send the PaymentPayload in message.metadata["${X402_META.payload}"]), or a PG1 licence key in the X-API-KEY header (${PRICING_URL}).`,
-    'Agent card: https://pg1-ai-agent.vercel.app/.well-known/agent-card.json. Docs: https://pg1-ai-agent.vercel.app/docs/agents.'
+    'Agent card: ' + SITE_ORIGIN + '/.well-known/agent-card.json. Docs: ' + SITE_ORIGIN + '/docs/agents.'
   ].join('\n');
 }
 
@@ -511,8 +512,8 @@ function introTask(version, inboundMessage) {
     free_paid_calls_per_day: 5,
     payment: { x402: { extension: 'https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.1', payload_metadata_key: X402_META.payload }, licence_key_header: 'X-API-KEY' },
     call_example: { skill: 'check_domain_age', arguments: { domain: 'example.com' } },
-    agent_card: 'https://pg1-ai-agent.vercel.app/.well-known/agent-card.json',
-    documentation: 'https://pg1-ai-agent.vercel.app/docs/agents'
+    agent_card: SITE_ORIGIN + '/.well-known/agent-card.json',
+    documentation: SITE_ORIGIN + '/docs/agents'
   };
   const reply = buildMessage('agent', info, version, { contextId, taskId });
   reply.parts = [buildTextPart(text, version), ...reply.parts];
@@ -706,7 +707,7 @@ export default async function handler(req, res) {
       version: pg1Version(),
       protocol: 'Agent2Agent (A2A) over JSON-RPC 2.0',
       supportedVersions: ['1.0', '0.3'],
-      agentCard: 'https://pg1-ai-agent.vercel.app/.well-known/agent-card.json',
+      agentCard: SITE_ORIGIN + '/.well-known/agent-card.json',
       request_id: pg1RequestId
     });
   }

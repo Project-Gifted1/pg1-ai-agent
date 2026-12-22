@@ -4,6 +4,8 @@
 // so /pricing never hard-codes a payment provider. Without one set, a plain
 // "not open yet" page.
 
+import { SITE_ORIGIN } from '../../lib/siteUrl.mjs';
+
 export const CHECKOUT_ENV = Object.freeze({ builder: 'PG1_CHECKOUT_URL_BUILDER', team: 'PG1_CHECKOUT_URL_TEAM' });
 
 export function checkoutUrl(plan, env = process.env) {
@@ -22,7 +24,7 @@ export default function subscribeHandler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const q = req.query || Object.fromEntries(new URL(req.url || '/', 'http://x').searchParams);
   const plan = String(q.plan || '').toLowerCase();
-  if (!CHECKOUT_ENV[plan]) return res.status(400).json({ error: 'invalid_plan', message: 'plan must be builder or team.', pricing_url: 'https://pg1-ai-agent.vercel.app/pricing' });
+  if (!CHECKOUT_ENV[plan]) return res.status(400).json({ error: 'invalid_plan', message: 'plan must be builder or team.', pricing_url: SITE_ORIGIN + '/pricing' });
   const url = checkoutUrl(plan);
   if (!url) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
