@@ -885,7 +885,7 @@ function importGraph(entry) {
 test('no AI client is imported on the check_package path (lib, MCP, A2A, playground)', () => {
   const AI = /^(?:ai|@ai-sdk\/.*|openai|@anthropic-ai\/.*|@google\/genai|@google\/generative-ai|langchain|@langchain\/.*|cohere-ai|@mistralai\/.*)$/;
   const lib = importGraph('lib/packageCheck.mjs');
-  assert.deepEqual(lib.files.sort(), ['lib/attributions.mjs', 'lib/cvss.mjs', 'lib/invalidInput.mjs', 'lib/packageCheck.mjs', 'lib/popularPackages.mjs', 'lib/reasonCodes.mjs', 'lib/responseMeta.mjs']);
+  assert.deepEqual(lib.files.sort(), ['lib/attributions.mjs', 'lib/cvss.mjs', 'lib/invalidInput.mjs', 'lib/packageCheck.mjs', 'lib/popularPackages.mjs', 'lib/reasonCodes.mjs', 'lib/responseMeta.mjs', 'lib/siteUrl.mjs']);
   assert.deepEqual(lib.bare, [], 'lib/packageCheck.mjs imports no package at all');
   for (const entry of ['api/mcp.mjs', 'api/a2a.mjs', 'api/playground.mjs']) {
     const g = importGraph(entry);
