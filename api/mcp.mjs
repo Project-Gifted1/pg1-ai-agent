@@ -206,6 +206,7 @@
  *          get_ioc_batch) and all prior fixes.
  */
 
+import { SITE_ORIGIN } from '../lib/siteUrl.mjs';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { x402ResourceServer } from '@x402/express';
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader, decodePaymentSignatureHeader } from '@x402/core/http';
@@ -614,7 +615,7 @@ const EDGE_TOOLS = [
   CRYPTO_USAGE_DEF,
   {
     name: 'verify_result',
-    description: 'PG1 Sovereign Threat Intelligence: verifies that a result really came from PG1, unchanged. Every PG1 tool result is signed (Ed25519) over its request hash, result, sources, timestamp and PG1 version; the signature is in result._meta["pg1/signature"] (MCP), the task\'s metadata["pg1.signature"] (A2A) or "signature" (REST). Give the result object and the signature block; optionally tool and arguments to check it answers that exact request. Public keys: https://pg1-ai-agent.vercel.app/.well-known/pg1-signing-key (JWKS); you can verify offline without this tool. Always free.',
+    description: 'PG1 Sovereign Threat Intelligence: verifies that a result really came from PG1, unchanged. Every PG1 tool result is signed (Ed25519) over its request hash, result, sources, timestamp and PG1 version; the signature is in result._meta["pg1/signature"] (MCP), the task\'s metadata["pg1.signature"] (A2A) or "signature" (REST). Give the result object and the signature block; optionally tool and arguments to check it answers that exact request. Public keys: ' + SITE_ORIGIN + '/.well-known/pg1-signing-key (JWKS); you can verify offline without this tool. Always free.',
     inputSchema: { type: 'object', properties: { result: { type: 'object', description: 'The tool result as received (its signature field, if any, is ignored).' }, signature: { type: 'object', description: 'The signature block.' }, tool: { type: 'string', description: 'Optional: the tool that was called.' }, arguments: { type: 'object', description: 'Optional: the arguments it was called with.' } }, required: ['result', 'signature'], additionalProperties: false }
   },
   // P10: hosting_advisor (lib/hosting), paid like the CVE tools.
@@ -949,7 +950,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'check_package',
-    description: 'PG1 Sovereign Threat Intelligence: a pre-install check for one npm or PyPI package - check before you install. No payment required - this tool is always free, and no AI model is involved. SIBLING DIFFERENTIATION: Use before installing or recommending a software package (npm or PyPI) only. Do NOT use for domains (use check_domain_age / check_hostname_reputation), CVE ids (use get_cve_details) or products by vendor name (use get_cve_by_product). BEHAVIOR: Returns { ecosystem, name, version_checked, exists, version_exists, first_published, age_days, latest_version, latest_published, reported_malicious, malicious_reports, vulnerabilities, lookalike_of, deprecated, install_scripts, attribution }. Signals: whether the package (and the version, if given) exists in the registry - a package that does not exist is a key signal, since names AI assistants invent get registered by attackers; first and latest publish dates; public malicious-package reports (OpenSSF Malicious Packages, via OSV.dev) for the version checked; known vulnerabilities for that version (OSV.dev: ids and severity only); whether the name looks like a popular package\'s (typosquat patterns); and, for npm only, the deprecated flag and install scripts (preinstall/install/postinstall). With no version, the latest version is checked. STATUS: "flagged" when the version is reported malicious (PACKAGE_REPORTED_MALICIOUS - worded "reported malicious" because such reports can be false positives), the package or version does not exist (PACKAGE_NOT_FOUND / PACKAGE_VERSION_NOT_FOUND), or the package is under 30 days old AND its name looks like a popular package\'s (PACKAGE_NEW_LOOKALIKE); otherwise "unknown" if any lookup did not complete (a failed registry lookup gives exists: null, never false); otherwise "no_flags". A look-alike name alone, a new package alone, known vulnerabilities (of MODERATE, LOW or unknown severity), deprecation and install scripts are informational reasons that never flag on their own. Since 1.24.0 a known vulnerability of severity HIGH or CRITICAL in the version checked (CVSS base score 7.0 or more, from the advisory\'s CVSS v3.x/v4.0 vector, or the database\'s own HIGH/CRITICAL label when no score is given) flags the result (PACKAGE_KNOWN_VULNERABILITIES_HIGH); the result also gives highest_severity, vulnerability_count, fixed_version_suggestion, a one-line summary, and per advisory severity_level, cvss_score and fixed_version. This tool never returns "safe" or "clean"; no_flags means nothing was found in the sources checked. VALIDATION: one package per call; malformed input returns an MCP tool error (isError: true, code invalid_ecosystem, invalid_package_name or invalid_version). Registry answers are cached for 1 hour and malicious/vulnerability answers for 15 minutes. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid PG1 license key (X-API-KEY header) exempts the limit. Data sources and licences: https://pg1-ai-agent.vercel.app/docs/attributions',
+    description: 'PG1 Sovereign Threat Intelligence: a pre-install check for one npm or PyPI package - check before you install. No payment required - this tool is always free, and no AI model is involved. SIBLING DIFFERENTIATION: Use before installing or recommending a software package (npm or PyPI) only. Do NOT use for domains (use check_domain_age / check_hostname_reputation), CVE ids (use get_cve_details) or products by vendor name (use get_cve_by_product). BEHAVIOR: Returns { ecosystem, name, version_checked, exists, version_exists, first_published, age_days, latest_version, latest_published, reported_malicious, malicious_reports, vulnerabilities, lookalike_of, deprecated, install_scripts, attribution }. Signals: whether the package (and the version, if given) exists in the registry - a package that does not exist is a key signal, since names AI assistants invent get registered by attackers; first and latest publish dates; public malicious-package reports (OpenSSF Malicious Packages, via OSV.dev) for the version checked; known vulnerabilities for that version (OSV.dev: ids and severity only); whether the name looks like a popular package\'s (typosquat patterns); and, for npm only, the deprecated flag and install scripts (preinstall/install/postinstall). With no version, the latest version is checked. STATUS: "flagged" when the version is reported malicious (PACKAGE_REPORTED_MALICIOUS - worded "reported malicious" because such reports can be false positives), the package or version does not exist (PACKAGE_NOT_FOUND / PACKAGE_VERSION_NOT_FOUND), or the package is under 30 days old AND its name looks like a popular package\'s (PACKAGE_NEW_LOOKALIKE); otherwise "unknown" if any lookup did not complete (a failed registry lookup gives exists: null, never false); otherwise "no_flags". A look-alike name alone, a new package alone, known vulnerabilities (of MODERATE, LOW or unknown severity), deprecation and install scripts are informational reasons that never flag on their own. Since 1.24.0 a known vulnerability of severity HIGH or CRITICAL in the version checked (CVSS base score 7.0 or more, from the advisory\'s CVSS v3.x/v4.0 vector, or the database\'s own HIGH/CRITICAL label when no score is given) flags the result (PACKAGE_KNOWN_VULNERABILITIES_HIGH); the result also gives highest_severity, vulnerability_count, fixed_version_suggestion, a one-line summary, and per advisory severity_level, cvss_score and fixed_version. This tool never returns "safe" or "clean"; no_flags means nothing was found in the sources checked. VALIDATION: one package per call; malformed input returns an MCP tool error (isError: true, code invalid_ecosystem, invalid_package_name or invalid_version). Registry answers are cached for 1 hour and malicious/vulnerability answers for 15 minutes. Rate-limited to 60 calls/hour per caller when unauthenticated; a valid PG1 license key (X-API-KEY header) exempts the limit. Data sources and licences: ' + SITE_ORIGIN + '/docs/attributions',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1035,8 +1036,8 @@ export function listedTools(env = process.env) {
 export const TOOLS = listedTools();
 // Alerts are served by watchlists (P8, lib/watchlists.mjs): the not-available
 // answer points there instead.
-export const ALERTS_NOT_AVAILABLE_MESSAGE = 'subscribe_alerts is not available. Use a watchlist instead: POST https://pg1-ai-agent.vercel.app/api/watchlists with {"items":[{"kind":"wallet|domain|package|cve_product","target":"..."}],"webhook_url":"https://..."} rechecks each item and POSTs a signed webhook when its status changes; 0.05 USD per item for 30 days, paid by x402. Nothing was charged and no free call was used.';
-export const ALERTS_ALTERNATIVE = Object.freeze({ endpoint: 'POST https://pg1-ai-agent.vercel.app/api/watchlists', price_usd_per_item: 0.05, period_days: 30, payment: 'x402' });
+export const ALERTS_NOT_AVAILABLE_MESSAGE = 'subscribe_alerts is not available. Use a watchlist instead: POST ' + SITE_ORIGIN + '/api/watchlists with {"items":[{"kind":"wallet|domain|package|cve_product","target":"..."}],"webhook_url":"https://..."} rechecks each item and POSTs a signed webhook when its status changes; 0.05 USD per item for 30 days, paid by x402. Nothing was charged and no free call was used.';
+export const ALERTS_ALTERNATIVE = Object.freeze({ endpoint: 'POST ' + SITE_ORIGIN + '/api/watchlists', price_usd_per_item: 0.05, period_days: 30, payment: 'x402' });
 
 // ---------------------------------------------------------------------
 // get_threat_indicators
@@ -1642,7 +1643,7 @@ export async function handleUsageStatus(args, requestIdentifier) {
     free_tier_calls_remaining_today: remaining,
     license_status: licenseStatus,
     // Reliability of every public tool, last 24 hours (lib/statusMetrics.mjs; also /status).
-    service_status: await serviceStatus({ supUrl, supKey, tools: TOOLS.map((t) => t.name), timeoutMs: 1500 }).then((st) => (st.available ? { window_hours: st.window_hours, tools: st.tools, page: 'https://pg1-ai-agent.vercel.app/status' } : null)).catch(() => null),
+    service_status: await serviceStatus({ supUrl, supKey, tools: TOOLS.map((t) => t.name), timeoutMs: 1500 }).then((st) => (st.available ? { window_hours: st.window_hours, tools: st.tools, page: SITE_ORIGIN + '/status' } : null)).catch(() => null),
     checked_at: new Date().toISOString()
   }, { reasons: [], checks });
 }
@@ -4208,7 +4209,7 @@ export async function handleCheckSwapIntent(args, ctx = {}, deps = {}) {
 }
 function handleVerifyResult(args) {
   const out = verifySignedResult({ result: args && args.result, signature: args && args.signature, jwks: publicJwks(), tool: args && typeof args.tool === 'string' ? args.tool : null, args: args && args.arguments });
-  return withResponseMeta({ valid: out.valid, reason: out.reason, kid: out.kid || null, jwks_url: 'https://pg1-ai-agent.vercel.app/.well-known/pg1-signing-key' }, { reasons: [], checks: [buildCheck('PG1 signing keys', 'ok')], requestId: null });
+  return withResponseMeta({ valid: out.valid, reason: out.reason, kid: out.kid || null, jwks_url: SITE_ORIGIN + '/.well-known/pg1-signing-key' }, { reasons: [], checks: [buildCheck('PG1 signing keys', 'ok')], requestId: null });
 }
 
 export async function runReadOnlyTool(toolName, args, ctx = {}) {
@@ -4425,7 +4426,7 @@ function modernizeResponse(res, method) {
   };
   return res;
 }
-export const MCP_DISCOVER_INSTRUCTIONS = 'PG1 Sovereign Threat Intelligence: threat-intelligence and pre-sign checks for AI agents (wallets, domains, swaps, agent cards, messages, code). Call tools/list for the tools; the free checks need no key. Guide: https://pg1-ai-agent.vercel.app/llms.txt';
+export const MCP_DISCOVER_INSTRUCTIONS = 'PG1 Sovereign Threat Intelligence: threat-intelligence and pre-sign checks for AI agents (wallets, domains, swaps, agent cards, messages, code). Call tools/list for the tools; the free checks need no key. Guide: ' + SITE_ORIGIN + '/llms.txt';
 
 // server/discover (MCP 2026-07-28, which servers MUST implement): identity,
 // capabilities and supported versions in one sessionless answer.
@@ -4509,7 +4510,7 @@ export default async function handler(req, res) {
       version: pg1Version(),
       status: 'healthy',
       protocol: 'Model Context Protocol over Streamable HTTP',
-      endpoint: 'https://pg1-ai-agent.vercel.app/api/mcp',
+      endpoint: SITE_ORIGIN + '/api/mcp',
       request_id: pg1RequestId
     });
   }

@@ -1,0 +1,25 @@
+# Render blueprint: PG1's public and paid checks on the free plan.
+# Nothing here is secret; values marked sync: false are typed into Render by
+# the operator. autoDeploy is off, so a merge never changes the live service.
+services:
+  - type: web
+    name: pg1-checks
+    runtime: node
+    plan: free
+    region: frankfurt
+    autoDeploy: false
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: node server/index.mjs
+    healthCheckPath: /about
+    envVars:
+      - { key: PG1_ROLE, value: public }
+      - { key: PG1_DAILY_SPEND_CAP_USD, value: "0" }
+      - { key: PG1_PUBLIC_URL, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_ROLE_KEY, sync: false }
+      - { key: TELEMETRY_IP_SALT, generateValue: true }
+      - { key: X402_PAY_TO_ADDRESS, sync: false }
+      - { key: CDP_API_KEY_ID, sync: false }
+      - { key: CDP_API_KEY_SECRET, sync: false }
+      - { key: ALCHEMY_API_KEY, sync: false }
+      - { key: PG1_SIGNING_KEY, sync: false }

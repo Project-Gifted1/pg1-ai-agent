@@ -1,3 +1,4 @@
+import { SITE_ORIGIN } from '../lib/siteUrl.mjs';
 import crypto from 'crypto';
 import { safeCompare } from '../lib/security/compare.mjs';
 import { authenticateOperator, startOperatorSession, __resetAuthMirror } from '../lib/security/auth.mjs';
@@ -2103,7 +2104,7 @@ async function chatRequest(req, res) {
   // origin can't legally be paired with Allow-Credentials: true, and the
   // browser rejects the combination.
   var isIocAliasRoute = (urlPath === '/api/ioc');
-  var CHAT_ALLOWED_ORIGIN = (process.env.CHAT_ALLOWED_ORIGIN || 'https://pg1-ai-agent.vercel.app').trim();
+  var CHAT_ALLOWED_ORIGIN = (process.env.CHAT_ALLOWED_ORIGIN || SITE_ORIGIN).trim();
   res.__pg1CorsOrigin = isIocAliasRoute ? '*' : CHAT_ALLOWED_ORIGIN;
 
   if (req.method === 'OPTIONS') {
