@@ -628,10 +628,11 @@ export function riverLights(THREE, uniforms) {
         col += (vec3(1.0, 0.66, 0.34) * lamp * 0.85 + bc * bld * 0.42) * glint * uDark;
         // Rings where drops land, close to the eye.
         if (uRain > 0.05) { vec2 rc = p / 1.6; vec2 ri = floor(rc) + 40000.0; float ph = fract(uTime * 1.3 + h3(ri.x, ri.y, 3.0)); float rr = length(fract(rc) - 0.5); col += (uHor * 0.5 + 0.02) * uRain * (1.0 - smoothstep(0.0, 0.05, abs(rr - ph * 0.42))) * (1.0 - ph) * exp(-dist / 160.0); }
-        float fd = max(dist - 400.0 * (1.0 - smoothstep(0.0011, 0.0018, uDensity)), 0.0); col = mix(col, uFog, 1.0 - exp(-uDensity * uDensity * fd * fd * 1.3));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        // The haze last, as three's own materials do (after the tone curve), so it meets theirs on every tier.
+        float fd = max(dist - 400.0 * (1.0 - smoothstep(0.0011, 0.0018, uDensity)), 0.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(uFog, 1.0)).rgb, 1.0 - exp(-uDensity * uDensity * fd * fd * 1.3));
       }`
   });
 }
@@ -1426,7 +1427,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   const sky = named(new THREE.Mesh(new THREE.SphereGeometry(7000, 32, 16), new THREE.ShaderMaterial({
     uniforms: gradU, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }',
-    fragmentShader: 'uniform float uCity; uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); c += vec3(1.0, 0.62, 0.36) * uCity * smoothstep(-0.01, 0.07, vD.y) * exp(-max(vD.y, 0.0) * 9.0); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }'
+    fragmentShader: 'uniform float uCity; uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); c += vec3(1.0, 0.62, 0.36) * uCity * smoothstep(-0.01, 0.07, vD.y) * exp(-max(vD.y, 0.0) * 9.0); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n }'
   })), 'sky');
   scene.add(sky);
 
