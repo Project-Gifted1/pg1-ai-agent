@@ -206,7 +206,7 @@ export function liveMood({ light = 1, dusk = 0, rain = 0, night = null } = {}) {
 // colour fringing towards the edges, as the reel's lens (city_cycles.py
 // Lensdist dispersion 0.012). No depth of field: it makes the city read as
 // a toy model.
-export const FILM = Object.freeze({ grain: 0.022, fringe: 0.0022 });
+export const FILM = Object.freeze({ grain: 0.022, fringe: 0.0006 });
 export function finishShader({ film = false } = {}) {
   const g = LIVE_GRADES.night;
   return {
