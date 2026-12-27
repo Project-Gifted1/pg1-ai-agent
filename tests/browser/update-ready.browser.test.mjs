@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { routeReplyFont } from '../helpers/replyFont.mjs';
 import { startCommandCentreServer } from '../helpers/commandCentre.mjs';
 
 const PUBLIC_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), 'public');
@@ -20,9 +21,11 @@ test('an open page offers a refresh only once the site has changed', { skip, tim
   const { server, origin } = await startCommandCentreServer({ publicDir: PUBLIC_DIR });
   const browser = await chromium.launch({ executablePath });
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); });
-  const page = await (await browser.newContext({ viewport: { width: 360, height: 740 } })).newPage();
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  await routeReplyFont(context);
+  const page = await context.newPage();
   let etag = 'W/"one"'; let heads = 0; let loads = 0;
-  await page.route(origin + '/', (route) => { if (route.request().method() !== 'HEAD') { loads++; return route.continue(); } heads++; return route.fulfill({ status: 200, headers: { etag } }); });
+  await page.route(origin + '/', (route) => { if (route.request().method() !== 'HEAD') { loads++; return loads > 1 ? route.fulfill({ status: 200, contentType: 'text/html', body: '<p>the new version</p>' }) : route.continue(); } heads++; return route.fulfill({ status: 200, headers: { etag } }); });
   await page.clock.install();
   await page.goto(origin + '/', { waitUntil: 'load' });
   const comeBack = async (minutes) => { await page.clock.runFor(minutes * 60000); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(300); };

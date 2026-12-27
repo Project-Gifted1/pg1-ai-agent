@@ -3819,7 +3819,7 @@
     // if so a button offers the refresh. Never by itself: a draft may be open.
     (() => {
       let mark = null; let asked = Date.now(); let shown = false;
-      const read = async () => { const r = await fetch('/', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' }); return r.ok ? r.headers.get('etag') : null; };
+      const read = async () => { const r = await fetch('/', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' }); await r.text().catch(() => ''); return r.ok ? r.headers.get('etag') : null; };
       const first = () => { read().then((v) => { mark = v; }).catch(() => {}); };
       if (document.readyState === 'complete') setTimeout(first, 8000); else window.addEventListener('load', () => setTimeout(first, 8000), { once: true });
       document.addEventListener('visibilitychange', async () => {
