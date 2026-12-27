@@ -598,7 +598,7 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
       if (offline) halo.material.opacity = 0.55;
       fadeGlowUpClose(halo, 1);
       g.add(halo);
-      const light = new THREE.PointLight(color, 3, 0, 0);
+      const light = new THREE.PointLight(color, 3, 0, 0); light.name = 'star-light';
       g.add(light);
     } else if (!airy) {
       // (Worlds with air have the rim glow instead: the two together wash a world out.)
@@ -1487,6 +1487,8 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
     if (container.dataset.skyView !== (skyView ? '1' : '0')) container.dataset.skyView = skyView ? '1' : '0';
     if (post) post.setNight(nt);
     if (streets) streets.update(envState.night);
+    // A star in space lights its planets, not the towns below all night.
+    for (const m of movers.values()) { const l = m.starLight === undefined ? (m.starLight = m.group.getObjectByName('star-light') || null) : m.starLight; if (l) l.intensity = 3 * envState.space; }
     if (coast) coast.update(now / 1000, envState.day);
     if (foliage) {
       if (controls.target.y < 50) { placeIn.cx = controls.target.x; placeIn.cz = controls.target.z; placeIn.heightAt = env.heightAt || flat0; placeIn.blocked = blockedAt; placeIn.force = false; foliage.place(placeIn); }
