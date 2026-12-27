@@ -39,8 +39,7 @@ void main() {
   float s = max(dot(vDir, normalize(uSunDir)), 0.0);
   col += uSunColor * (pow(s, 900.0) * 6.0 + pow(s, 24.0) * 0.35 + pow(s, 4.0) * 0.12);
   col = mix(col, vec3(0.0, 0.0, 0.004) + uSunColor * pow(s, 1200.0) * 8.0, uSpace);
-  gl_FragColor = vec4(col, uAlpha);
-  #include <tonemapping_fragment>
+  gl_FragColor = vec4(col, uAlpha); // no tone curve: the fog it must meet has none
   #include <colorspace_fragment>
 }`;
 
@@ -774,6 +773,8 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
     updateIbl(sunDir, sp);
     // With the sky's own light in the materials, the flat fill light is halved.
     if (envRT) hemi.intensity *= 0.5;
+    // Low has no sky light in the materials at all: its sun and fill carry the day.
+    else if (!csm) { sun.intensity *= lerp(1, 1.7, day * (1 - sp)); hemi.intensity *= lerp(1.15, 2.1, day * (1 - sp)); }
     // One object, reused every frame (nothing allocated per frame).
     envOut.day = day; envOut.night = env.night; envOut.space = sp; envOut.sunDir = sunDir;
     return envOut;

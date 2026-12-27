@@ -201,6 +201,9 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       float sill = masonry ? box(f, vec2(lo.x - 0.02, lo.y - 0.045), vec2(hi.x + 0.02, lo.y), aa) * (1.0 - shop) * fine : 0.0;
       // Each building its own shade of its material (+-35%), the reel's wall colours.
       vec3 wallc = PG_WALL[si] * (0.65 + 0.7 * h3(sd, 577.0, 13.0));
+      // Stone fronts in render and stone of several colours (cream, sandstone, white, sage, rose), brick from red to brown.
+      if (si == 1) { float hu = h3(sd, 611.0, 17.0); wallc *= hu < 0.25 ? vec3(1.25, 1.12, 0.86) : hu < 0.45 ? vec3(1.1, 0.88, 0.62) : hu < 0.65 ? vec3(1.45, 1.5, 1.55) : hu < 0.8 ? vec3(0.82, 0.98, 0.84) : vec3(1.2, 0.86, 0.78); }
+      else if (si == 2 || si == 4) { float hu = h3(sd, 613.0, 17.0); wallc *= hu < 0.4 ? vec3(0.95, 1.3, 1.35) : hu < 0.7 ? vec3(0.85, 1.35, 1.45) : vec3(1.2, 1.9, 1.8); }
       vec3 col = wallc;
       // Floor bands every six storeys on masonry (thin trim), a cornice at the top; a cap on the rest.
       float top = vTop - vWPos.y;
@@ -217,7 +220,10 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       col = mix(col, vec3(0.025, 0.025, 0.028), frm);
       col = mix(col, vec3(0.42, 0.4, 0.37), sill);
       // Roofs: a light membrane and gravel in patches, weathered.
-      if (roof) col = mix(vec3(0.07, 0.07, 0.075), vec3(0.24, 0.23, 0.22), h3(floor(vWPos.x / 9.0) + 4096.0, floor(vWPos.z / 9.0) + 4096.0, sd)) * mix(0.8, 1.1, h3(floor(vWPos.x / 2.0) + 4096.0, floor(vWPos.z / 2.0) + 4096.0, 7.0));
+      if (roof) { col = mix(vec3(0.07, 0.07, 0.075), vec3(0.24, 0.23, 0.22), h3(floor(vWPos.x / 9.0) + 4096.0, floor(vWPos.z / 9.0) + 4096.0, sd)) * mix(0.8, 1.1, h3(floor(vWPos.x / 2.0) + 4096.0, floor(vWPos.z / 2.0) + 4096.0, 7.0));
+        // Each roof its own covering: slate, clay tile, pale membrane, copper green or gravel.
+        float rk = h3(sd, 619.0, 19.0); vec3 rc = masonry ? (rk < 0.34 ? vec3(0.1, 0.105, 0.12) : rk < 0.62 ? vec3(0.25, 0.145, 0.095) : rk < 0.74 ? vec3(0.13, 0.24, 0.19) : vec3(0.3, 0.27, 0.22)) : (rk < 0.5 ? vec3(0.4, 0.4, 0.39) : rk < 0.75 ? vec3(0.22, 0.21, 0.2) : vec3(0.11, 0.115, 0.125));
+        float grain = 0.88 + 0.24 * h3(floor(vWPos.x / 1.5) + 4096.0, floor(vWPos.z / 1.5) + 4096.0, 11.0); col = mix(rc * mix(grain, 1.0, smoothstep(0.4, 1.5, fwidth(vWPos.x))), col, 0.22); }
       diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = mix(glass ? 0.15 : 0.7, 0.04, glazing);
@@ -540,6 +546,28 @@ const SURFACES = {
     diffuseColor.rgb *= vec3(0.78, 0.72, 0.62) * (0.92 + 0.16 * stripe * mid + (pgV(q / 23.0) - 0.5) * 0.5 + mid * (clump - 0.5) * 0.55 + near * (pgV(vec2(q.x * 26.0, q.y * 9.0)) - 0.5) * 0.8);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.05, 0.6), smoothstep(0.55, 0.85, pgV(q / 8.0 + 7.0)) * 0.6);`
 };
+// What a block is made of inside its pavements (createBlocks and the ground's
+// shader use this same arithmetic): 0 garden court, 1 paved court, 2 car park.
+export const blockKind = (i, j) => { const a = i + 64; const b = j + 64; return [0, 1, 0, 2, 0, 1, 0][(a * 3 + b * 5 + a * b) % 7]; };
+const BLOCKS_GLSL = `{
+  // Each 160 m block, from its kerb inwards: a granite kerb, a light pavement,
+  // the plots' own paving, and a court behind the buildings. Fades out where
+  // the modelled blocks end.
+  vec2 b = q + vec2(0.0, 40.0); vec2 c = floor(b / 160.0); vec2 f = b - c * 160.0; vec2 e = min(f, 160.0 - f); float d = min(e.x, e.y);
+  float city = 1.0 - smoothstep(1500.0, 2300.0, length(q)); vec2 h = c + 64.0;
+  float k = mod(h.x * 3.0 + h.y * 5.0 + h.x * h.y, 7.0);
+  vec3 plot = mix(vec3(0.27, 0.235, 0.195), vec3(0.2, 0.19, 0.175), h3(h.x, h.y, 21.0));
+  vec3 lawn = vec3(0.05, 0.105, 0.028) * (0.8 + 0.45 * pgV(q / 9.0));
+  vec2 m = f - 80.0; float path = min(min(abs(m.x), abs(m.y)), abs(length(m) - 17.0));
+  vec3 court = mix(lawn, vec3(0.42, 0.36, 0.27), 1.0 - smoothstep(1.5 - aw, 1.5 + aw, path));
+  if (k == 1.0 || k == 5.0) { vec2 t = abs(fract(q / 9.0) - 0.5); court = mix(vec3(0.4, 0.27, 0.2), vec3(0.5, 0.46, 0.4), smoothstep(0.42 - aw / 9.0, 0.42 + aw / 9.0, max(t.x, t.y))); }
+  if (k == 3.0) { float row = mod(f.y, 17.0); float bay = abs(fract(f.x / 2.7) - 0.5) * 2.7; float line = (1.0 - smoothstep(0.08, 0.08 + aw, 1.35 - bay)) * step(row, 10.0) * (1.0 - smoothstep(0.3, 1.2, aw));
+    court = mix(vec3(0.06, 0.062, 0.066), vec3(0.6), line); }
+  float inner = k == 1.0 || k == 5.0 || k == 3.0 ? 33.0 : 15.5; vec3 g = mix(plot, court, smoothstep(inner - aw, inner + aw, d));
+  g = mix(vec3(0.5, 0.465, 0.405), g, smoothstep(12.0 - aw, 12.0 + aw, d));
+  g = mix(vec3(0.62, 0.61, 0.58), g, smoothstep(8.5 - aw, 8.5 + aw, d));
+  diffuseColor.rgb = mix(diffuseColor.rgb, g, city);
+}`;
 export function streetLit(m, uniforms, { suburbs = false, surface = 'paving' } = {}) {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
@@ -550,7 +578,7 @@ export function streetLit(m, uniforms, { suburbs = false, surface = 'paving' } =
       #endif
       vPgG = (modelMatrix * pgP).xyz; }`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + HASH_GLSL + SURFACE_GLSL + STREET_LIGHT_GLSL)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n{ vec2 q = vPgG.xz; float aw = max(max(fwidth(q.x), fwidth(q.y)), 0.001);\n${SURFACES[surface]}\n if (uSnow > 0.01) { float lie = smoothstep(0.15, 0.75, pgV(q / 5.0) * 0.6 + pgV(q / 1.1) * 0.25 + uSnow * ${surface === 'asphalt' ? '0.18' : surface === 'grass' ? '0.75' : '0.5'}); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), lie * uSnow); } }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n{ vec2 q = vPgG.xz; float aw = max(max(fwidth(q.x), fwidth(q.y)), 0.001);\n${suburbs ? BLOCKS_GLSL : ''}\n${SURFACES[surface]}\n if (uSnow > 0.01) { float lie = smoothstep(0.15, 0.75, pgV(q / 5.0) * 0.6 + pgV(q / 1.1) * 0.25 + uSnow * ${surface === 'asphalt' ? '0.18' : surface === 'grass' ? '0.75' : '0.5'}); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), lie * uSnow); } }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (uDark > 0.01) {
         vec2 q = vPgG.xz; float aw = max(max(fwidth(q.x), fwidth(q.y)), 0.01);
@@ -628,10 +656,11 @@ export function riverLights(THREE, uniforms) {
         col += (vec3(1.0, 0.66, 0.34) * lamp * 0.85 + bc * bld * 0.42) * glint * uDark;
         // Rings where drops land, close to the eye.
         if (uRain > 0.05) { vec2 rc = p / 1.6; vec2 ri = floor(rc) + 40000.0; float ph = fract(uTime * 1.3 + h3(ri.x, ri.y, 3.0)); float rr = length(fract(rc) - 0.5); col += (uHor * 0.5 + 0.02) * uRain * (1.0 - smoothstep(0.0, 0.05, abs(rr - ph * 0.42))) * (1.0 - ph) * exp(-dist / 160.0); }
-        float fd = max(dist - 400.0 * (1.0 - smoothstep(0.0011, 0.0018, uDensity)), 0.0); col = mix(col, uFog, 1.0 - exp(-uDensity * uDensity * fd * fd * 1.3));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        // The haze last, as three's own materials do (after the tone curve), so it meets theirs on every tier.
+        float fd = max(dist - 400.0 * (1.0 - smoothstep(0.0011, 0.0018, uDensity)), 0.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(uFog, 1.0)).rgb, 1.0 - exp(-uDensity * uDensity * fd * fd * 1.3));
       }`
   });
 }
@@ -647,7 +676,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     concrete: std(0x575b62, { roughness: 0.9 }),
     stone: std(0x8a8378, { roughness: 0.92 }),
     plaza: std(0x8f9298, { roughness: 0.8 }),
-    asphalt: std(0x1f2124, { roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    asphalt: std(0x40413f, { roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     // Pavements along every road: light, warm concrete with a kerb edge.
     sidewalk: std(0xd6d0c4, { roughness: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     grass: std(0x4c7a3a, { roughness: 1 }),
@@ -685,7 +714,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const shadowed = (o) => { o.traverse((m) => { if (m.isMesh) { m.castShadow = !!settings.shadows; m.receiveShadow = !!settings.shadows; } }); return o; };
   const dummy = new THREE.Object3D();
   const set = (mesh, i, x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => { dummy.position.set(x, y, z); dummy.rotation.set(rx, ry, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); };
-  const obstacles = [];
+  const obstacles = []; let blockCount = 0;
 
   // --- ground: both banks, the river between ---
   // Past the modelled city (the reel's asphalt): the suburbs go on to the
@@ -1022,14 +1051,26 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
 
   // --- parks and trees ---
   // All the parks in one instanced mesh (one draw call however many there are).
-  { const g = named(new THREE.InstancedMesh(new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2), mats.grass, parks.length), 'parks');
-    parks.forEach(([px, pz, pr], i) => set(g, i, px, 0.08, pz, pr, 1, pr)); g.instanceMatrix.needsUpdate = true; g.receiveShadow = !!settings.shadows; root.add(g); }
+  // Each fills its own block between the pavements, as a city square does.
+  const greens = [];
+  for (const [px, pz] of parks) { const i = Math.floor(px / GRID); const j = Math.floor((pz + 40) / GRID); if (greens.some((g) => g.i === i && g.j === j)) continue;
+    let z0 = j * GRID - 40 + 12; let z1 = (j + 1) * GRID - 40 - 12; if (z0 < RIVER.z && z1 > RIVER.z - RIVER.half - 16) z1 = RIVER.z - RIVER.half - 16; if (z0 >= RIVER.z - RIVER.half - 16 && z0 < RIVER.z + RIVER.half + 16) z0 = RIVER.z + RIVER.half + 16;
+    greens.push({ i, j, x: (i + 0.5) * GRID, z: (z0 + z1) / 2, w: GRID - 24, d: z1 - z0 }); }
+  { const g = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.grass, greens.length), 'parks');
+    greens.forEach((q, i) => set(g, i, q.x, 0.05, q.z, q.w, 1, q.d)); g.instanceMatrix.needsUpdate = true;
+    const paths = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.sidewalk, greens.length * 2), 'park-paths');
+    greens.forEach((q, i) => { const L = Math.hypot(q.w, q.d); const a = Math.atan2(q.d, q.w); set(paths, i * 2, q.x, 0.09, q.z, L, 1, 3.2, a); set(paths, i * 2 + 1, q.x, 0.09, q.z, L, 1, 3.2, -a); });
+    paths.instanceMatrix.needsUpdate = true; paths.receiveShadow = !!settings.shadows; root.add(paths); g.receiveShadow = !!settings.shadows; root.add(g); }
   // Green verges on both river banks, 16 m wide, under the roads that meet the
   // embankment (one instanced mesh, one draw call).
   { const v = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.verge, 2), 'river-verges');
     [-1, 1].forEach((side, i) => set(v, i, 0, 0.02, RIVER.z + side * (RIVER.half + 8), 3000, 1, 16)); v.instanceMatrix.needsUpdate = true; v.receiveShadow = !!settings.shadows; root.add(v); }
   const treeSpots = [];
-  { const tr = rng(17); for (const [px, pz, pr] of parks) for (let i = 0; i < (phone ? 14 : 30); i++) { const a = tr() * Math.PI * 2; const d = Math.sqrt(tr()) * pr * 0.9; treeSpots.push([px + Math.cos(a) * d, pz + Math.sin(a) * d]); }
+  { const tr = rng(17); const clear = (x, z) => !obstacles.some((o) => Math.abs(x - o.x) < o.hw + 3 && Math.abs(z - o.z) < o.hd + 3);
+    for (const q of greens) for (let i = 0; i < (phone ? 16 : 32); i++) { const x = q.x + (tr() - 0.5) * (q.w - 8); const z = q.z + (tr() - 0.5) * (q.d - 8); const onPath = Math.abs(Math.abs((x - q.x) / q.w) - Math.abs((z - q.z) / q.d)) * Math.min(q.w, q.d) < 4; if (!onPath && clear(x, z)) treeSpots.push([x, z]); }
+    // Trees in the courts behind the buildings.
+    if (!legacy) for (let i = -5; i < 5; i++) for (let j = -4; j < 5; j++) { if (greens.some((g) => g.i === i && g.j === j) || blockKind(i, j) === 2) continue;
+      for (let k = 0; k < (phone ? 5 : 9); k++) { const x = (i + 0.5) * GRID + (tr() - 0.5) * 80; const z = (j + 0.5) * GRID - 40 + (tr() - 0.5) * 80; if (Math.abs(z - RIVER.z) < RIVER.half + 20 || Math.hypot(x, z) < PLAZA_R + 14 || !clear(x, z)) continue; treeSpots.push([x, z]); } }
     for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2; treeSpots.push([Math.cos(a) * (PLAZA_R - 6), Math.sin(a) * (PLAZA_R - 6)]); }
     for (let x = -600; x <= 600; x += 22) for (const side of [-1, 1]) if (tr() < 0.8) treeSpots.push([x, RIVER.z + side * (RIVER.half + 6)]);
     // Street trees on the pavements of the avenues and streets around the
@@ -1369,6 +1410,51 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   };
   drawBillboards({});
 
+  // --- the blocks: terraces, shops and offices along every pavement ---
+  // The towers alone left most of each block bare. Every block between them is
+  // now built up along its four pavements (about 14 m deep, three to ten
+  // storeys, a lane here and there) round a court, as European city blocks
+  // are. One instanced mesh, 10 triangles a building (no underside). Nothing
+  // stands on a road, a tower, a square, the plaza, the quays or in the
+  // hero shot's sightline.
+  {
+    const br = rng(311); const units = []; const taken = obstacles.map((o) => ({ x: o.x, z: o.z, hw: o.hw + 2.5, hd: o.hd + 2.5 }));
+    const cellOf = (v) => Math.floor(v / 100); const grid = new Map();
+    const put = (o) => { for (let i = cellOf(o.x - o.hw); i <= cellOf(o.x + o.hw); i++) for (let j = cellOf(o.z - o.hd); j <= cellOf(o.z + o.hd); j++) { const k = i * 4096 + j; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(o); } };
+    taken.forEach(put);
+    const free = (x, z, hw, hd) => { for (let i = cellOf(x - hw); i <= cellOf(x + hw); i++) for (let j = cellOf(z - hd); j <= cellOf(z + hd); j++) for (const o of grid.get(i * 4096 + j) || []) if (Math.abs(x - o.x) < hw + o.hw && Math.abs(z - o.z) < hd + o.hd) return false; return true; };
+    const place = (x, z, w, d, h, style) => {
+      if (Math.abs(z - RIVER.z) < RIVER.half + 17 + d / 2 || Math.hypot(Math.max(0, Math.abs(x) - w / 2), Math.max(0, Math.abs(z) - d / 2)) < PLAZA_R + 6) return;
+      const dx = Math.cos(HERO_BEARING); const dz = Math.sin(HERO_BEARING); const along = x * dx + z * dz;
+      if (inHeroCorridor(x, z, 6)) { if (along < 260) return; h = Math.min(h, 10.8); }
+      if (!free(x, z, w / 2, d / 2)) return;
+      const o = { x, z, hw: w / 2, hd: d / 2 }; put(o); units.push({ x, z, w, d, h, style, seed: Math.floor(br() * 997) }); obstacles.push({ ...o, top: h });
+    };
+    const reach = legacy ? 380 : phone && settings.leanCity ? 860 : phone ? 1250 : 2200; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
+    for (let i = -N; i < N; i++) for (let j = -N; j <= N; j++) {
+      const cx = (i + 0.5) * GRID; const cz = (j + 0.5) * GRID - 40; const far = Math.hypot(cx, cz); if (far > reach || greens.some((g) => g.i === i && g.j === j)) continue;
+      const coarse = far > (phone ? 620 : 1100); const homes = far > 420 || br() < 0.45; const L = GRID / 2 - edge;
+      for (const [ax, side] of [[0, -1], [0, 1], [1, -1], [1, 1]]) {
+        const end = ax ? L - 15.5 : L; const base = 3 + Math.floor(br() * (homes ? 3 : 5));
+        for (let u = -end; u < end - 6;) {
+          let w = (coarse ? 26 : 11) + br() * (coarse ? 18 : 13); if (end - (u + w) < 8) w = end - u;
+          const d = 12 + br() * 3; const st = Math.max(2, base + Math.floor(br() * 3) - 1 + (br() < 0.08 ? 4 : 0)); const h = st * 3.6 + 0.9;
+          const k = br(); const style = homes ? (k < 0.4 ? STYLES.georgian : k < 0.62 ? STYLES.brick : STYLES.stone) : (k < 0.45 ? STYLES.stone : k < 0.7 ? STYLES.brick : k < 0.85 ? STYLES.podium : STYLES.glass);
+          const mid = u + w / 2; const off = side * (L - d / 2);
+          if (ax) place(cx + off, cz + mid, d, w - 0.05, h, style); else place(cx + mid, cz + off, w - 0.05, d, h, style);
+          u += w + (br() < 0.14 ? 5 : 0);
+        }
+      }
+    }
+    const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); { const ix = Array.from(g.index.array); ix.splice(18, 6); g.setIndex(ix); g.clearGroups(); }
+    const m = named(new THREE.InstancedMesh(g, facade, Math.max(1, units.length)), 'city-blocks'); m.count = units.length;
+    units.forEach((b, i) => set(m, i, b.x, 0, b.z, b.w, b.h, b.d));
+    g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(Float32Array.from(units.length ? units : [{ seed: 0 }], (b) => b.seed), 1));
+    g.setAttribute('aStyle', new THREE.InstancedBufferAttribute(Float32Array.from(units.length ? units : [{ style: 0 }], (b) => b.style), 1));
+    g.setAttribute('aCrown', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, units.length)), 1));
+    m.castShadow = !!settings.shadows; m.receiveShadow = !!settings.shadows; root.add(m); blockCount = units.length;
+  }
+
   // --- the Rate Shield: invisible until a gadget fires ---
   const domeUniforms = { uThick: { value: 0 }, uTime: { value: 0 }, uColor: { value: new THREE.Color(0x9fe6ff) }, uHit: { value: new THREE.Vector3(1, 0, 0) }, uHitT: { value: 99 } };
   const dome = named(new THREE.Mesh(new THREE.SphereGeometry(CITY_R * 0.62, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.ShaderMaterial({
@@ -1426,7 +1512,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   const sky = named(new THREE.Mesh(new THREE.SphereGeometry(7000, 32, 16), new THREE.ShaderMaterial({
     uniforms: gradU, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }',
-    fragmentShader: 'uniform float uCity; uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); c += vec3(1.0, 0.62, 0.36) * uCity * smoothstep(-0.01, 0.07, vD.y) * exp(-max(vD.y, 0.0) * 9.0); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }'
+    fragmentShader: 'uniform float uCity; uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); c += vec3(1.0, 0.62, 0.36) * uCity * smoothstep(-0.01, 0.07, vD.y) * exp(-max(vD.y, 0.0) * 9.0); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n }'
   })), 'sky');
   scene.add(sky);
 
@@ -1475,7 +1561,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
     mall: mall ? { x: mall.x, z: mall.z, w: mall.w, d: mall.d, h: mall.h, ry: (mall.seed % 1) * 0.3 } : null,
     root, gates, portcullis, vaultDoors, beacons, lanterns, forge: { group: forge, seal: sealMat }, harbour: { bearing: Math.atan2(harbourPoint.x, -harbourPoint.z), point: harbourPoint },
     tollBarrier: barrier, toll, dome: domeUniforms, domeMesh: dome, preflight, crane, xray, deckY: DECK_Y, tip: tip.position, roofSpots,
-    fogBearing, keep, sun, hemi, sky, windows: facade.userData.windows, env, buildingCount: lots.length,
+    fogBearing, keep, sun, hemi, sky, windows: facade.userData.windows, env, buildingCount: lots.length, blockCount,
     // Street-level retail podiums (the shopping centre, the shop units, the towers' podiums): kingdom-shops.js.
     retail: detail.podiums.map((p) => ({ ...p })),
     obstacles: makeObstacleIndex(obstacles), mirror, brandTex, emblemY,
@@ -1491,7 +1577,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
     setShopLights(v) { facade.userData.windows.uShops.value = Math.max(0, Math.min(1, Number(v) || 0)); },
     // Wet roads after rain: smoother, so they mirror the lights.
     // 0 dry .. 1 soaked: the roughness drops (no screen-space reflections needed).
-    setWet(wet) { const w = Math.max(0, Math.min(1, Number(wet) || 0)); mats.asphalt.roughness = 0.95 - 0.7 * w; mats.asphalt.metalness = 0.35 * w; mats.asphalt.color.setRGB(0.141 - 0.04 * w, 0.153 - 0.044 * w, 0.173 - 0.047 * w); wetNow = w; },
+    setWet(wet) { const w = Math.max(0, Math.min(1, Number(wet) || 0)); mats.asphalt.roughness = 0.95 - 0.7 * w; mats.asphalt.metalness = 0.35 * w; mats.asphalt.color.setRGB(0.052 - 0.016 * w, 0.054 - 0.016 * w, 0.058 - 0.016 * w); wetNow = w; },
     // Snow settles on the ground and the trees, thinner where cars pass.
     setSnow(s) { leafWind.uSnow.value = Math.max(0, Math.min(1, Number(s) || 0)); },
     get wet() { return wetNow; },
@@ -1530,7 +1616,11 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       tipHalo.material.color.copy(beaconMat.color);
       tipHalo.material.opacity = mode === 'gold' ? 0.5 : mode === 'amber' ? 0.15 + 0.35 * pulse : mode === 'dim' ? 0.03 : 0.12;
       tmp.copy(sunDir);
-      sun.position.copy(tmp).multiplyScalar(900); if (sun.position.y < 70) sun.position.y = 70;
+      // A Dublin winter sun stays below 14 degrees: at its real height it hardly touches a
+      // street and every shadow runs for blocks. The light (not the sun in the sky) keeps
+      // to 20 degrees or more, so a December morning has lit streets and readable shadows.
+      sun.position.copy(tmp); const up = Math.max(tmp.y, 0.34 * light); const flat = Math.hypot(tmp.x, tmp.z) || 1; const out = Math.sqrt(1 - up * up) / flat;
+      sun.position.set(tmp.x * out, up, tmp.z * out).multiplyScalar(900); if (sun.position.y < 70) sun.position.y = 70;
       sun.target.position.set(0, 0, 0);
       const moon = night === null ? 1 - light : night;
       const lit = lamps === null ? Math.max(dusk, moon) : lamps;
@@ -1543,6 +1633,8 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       // Overcast and rain: softer, a little dimmer light (still day), never night.
       // At night: a real moonlit fill, so walls, streets and trees keep their shape in the dark.
       hemi.intensity = 0.1 + 0.2 * light + 0.35 * light * (1 - storm * 0.2) + (lookFlags.moon ? 0.45 * moon : 0);
+      // Under a low sun a camera opens up: more sky light while it is day and the sun is below about 25 degrees.
+      hemi.intensity += 0.9 * light * (1 - Math.min(1, Math.max(0, tmp.y) / 0.42)) * (scene.environment ? 0.35 : 1);
       moonFill.intensity = lookFlags.moon ? 0.6 * moon * (1 - storm * 0.35) : 0;
       moonFill.visible = moonFill.intensity > 0.001;
       gradU.uSunDir.value.copy(tmp);
