@@ -282,9 +282,12 @@ test('a saved report renders its rows, empty texts and approvals, and again afte
     await page.waitForSelector('#auth-modal', { state: 'hidden' });
   };
   const ask = async (prompt) => {
+    const cards = page.locator('#chat-container .message-bubble:not(.user):not(.welcome) .usage-card');
+    const before = await cards.count();
     await page.fill('#prompt-input', prompt);
     await page.click('.execute-btn');
-    const card = page.locator('#chat-container .message-bubble:not(.user):not(.welcome) .usage-card').last();
+    // The card this question brings, never the one already on the page.
+    const card = cards.nth(before);
     await card.waitFor();
     return card;
   };
