@@ -157,7 +157,7 @@ let hubsGeoQ = null;
 function hubsX(THREE) {
   if (hubsGeoQ) return hubsGeoQ;
   const parts = [];
-  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.42, 0.42, 0.02, 10); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
+  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.2, 0.2, 0.02, 8); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
   const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
   const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
   for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
@@ -224,7 +224,7 @@ function quadParts(THREE, M, light, body = ENEMY_BODY, lean = LEAN || LEAN_DRONE
   parts.push({ geo: arm, mat: parts[0].mat, offset: [0, 0.05, 0], swing: 'yaw-45' });
   const rotor = new THREE.CylinderGeometry(0.5, 0.5, 0.03, 14);
   // A spinning prop: a faint dark disc (the blades a blur), never a pale one.
-  const rm = new THREE.MeshBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.16, depthWrite: false });
+  const rm = new THREE.MeshBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.05, depthWrite: false });
   for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) parts.push({ geo: rotor, mat: rm, offset: [x, 0.16, z], swing: 'spin', flat: true });
   parts.push(...droneLights(THREE));
   return parts;
@@ -321,6 +321,7 @@ export function createActors(THREE, scene, world, settings) {
   const PG1_UNITS = [sentinels, commander, repair, pilots, rovers];
   const ENEMIES = [scanners, swarm, darkBoats, signals, workspaces];
   const S = phone ? 6.5 : 5.2; // drone scale: readable at 412 px in the default view
+  const PATROL = 0.5; // the patrols are always there, so half the size: a watch, not a swarm over the skyline
 
   const props = [];
   const labels = [];
@@ -340,7 +341,7 @@ export function createActors(THREE, scene, world, settings) {
   // Sentinels: one per live check, in rings round the tower and over the skyline.
   function setSentinels(n) {
     const want = Math.max(0, Math.min(SENTINEL_CAP, Number(n) || 0));
-    while (sentinels.live < want) { const k = sentinels.live; const ring = 45 + (k % 4) * 45; sentinels.add({ ring, alt: ringAltitude(world.obstacles, ring, 70 + (k % 5) * 22), a0: (k * 2.39996) % (Math.PI * 2), dir: k % 2 ? 1 : -1, escort: null, scale: S }); }
+    while (sentinels.live < want) { const k = sentinels.live; const ring = 45 + (k % 4) * 45; sentinels.add({ ring, alt: ringAltitude(world.obstacles, ring, 70 + (k % 5) * 22), a0: (k * 2.39996) % (Math.PI * 2), dir: k % 2 ? 1 : -1, escort: null, scale: S * PATROL }); }
     if (sentinels.live > want) sentinels.agents.length = want;
     return sentinels.live;
   }

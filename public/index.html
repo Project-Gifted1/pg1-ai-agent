@@ -457,6 +457,7 @@
     .kingdom-screen .lab-screen-head .icon-btn { color: var(--text); }
     .kingdom-screen .lab-screen-head h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .kingdom-screen .lab-screen-head .icon-btn { order: 2; }
+    #update-ready { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 10000; min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--r-full, 999px); background: var(--accent, #f3c623); color: #0a0a0b; font: 600 0.85rem/1 var(--font-sans, inherit); cursor: pointer; }
     .kd-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; order: 3; }
     @media (max-width: 560px) { .kd-tools { width: 100%; } .kingdom-screen .kd-title-pg1 { display: none; } }
     .kd-tools select, .kd-tools button { min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-full, 999px); background: var(--surface-2); color: var(--text); font: 600 0.75rem/1 var(--font-sans, inherit); cursor: pointer; }
@@ -514,7 +515,7 @@
     @media (max-width: 560px) {
       .kd-body { grid-template-rows: minmax(360px, 70vh) 1fr; }
       .kd-overlay { right: 96px; }
-      .kd-overlay > * { background: rgba(10, 10, 11, 0.58); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+      .kd-overlay > * { background: rgba(10, 10, 11, 0.72); -webkit-backdrop-filter: none; backdrop-filter: none; /* a blur over moving 3D is redrawn every frame */ }
       .kd-countries { column-gap: 6px; row-gap: 0; font-size: 0.72rem; line-height: 1.25; }
       .kd-countries .kd-pop { font-size: 20px; }
       .kd-ticker li:nth-child(n+2), .kd-ticker[data-state="quiet"] { display: none; }
@@ -524,7 +525,7 @@
       .kd-tools select { -webkit-appearance: none; appearance: none; padding-right: 15px; background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9aa2' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 5px center / 7px; }
       #kingdom-quality { min-width: 77px; }
       .kd-globe-pip { top: 6px; bottom: auto; right: 8px; width: 80px; height: 80px; }
-      .kd-caption { left: 8px; right: 8px; bottom: 8px; padding: 6px 10px; font-size: 0.74rem; line-height: 1.3; background: rgba(10, 10, 11, 0.62); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+      .kd-caption { left: 8px; right: 8px; bottom: 8px; padding: 6px 10px; font-size: 0.74rem; line-height: 1.3; background: rgba(10, 10, 11, 0.74); -webkit-backdrop-filter: none; backdrop-filter: none; }
       .kd-caption > * { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       .kd-caption .kd-cap-when { font-size: 0.66rem; }
     }
@@ -3812,6 +3813,28 @@
     }
     setInterval(() => { if (document.visibilityState === 'visible') pollReports(); }, 60000);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollReportsSoon(500); });
+
+    // A phone keeps PG1 open for days, on the page it first loaded. Coming
+    // back to it (10 minutes apart at most) asks whether the page has changed;
+    // if so a button offers the refresh. Never by itself: a draft may be open.
+    (() => {
+      let mark = null; let asked = Date.now(); let shown = false;
+      const read = async () => { const r = await fetch('/', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' }); return r.ok ? r.headers.get('etag') : null; };
+      const first = () => { read().then((v) => { mark = v; }).catch(() => {}); };
+      if (document.readyState === 'complete') setTimeout(first, 8000); else window.addEventListener('load', () => setTimeout(first, 8000), { once: true });
+      document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState !== 'visible' || shown || Date.now() - asked < 600000) return;
+        asked = Date.now();
+        try {
+          const v = await read(); if (!v) return; if (!mark) { mark = v; return; }
+          const plain = (e) => e.replace(/^W\//, '');
+          if (plain(v) === plain(mark)) return;
+          shown = true;
+          const b = document.createElement('button'); b.type = 'button'; b.id = 'update-ready'; b.textContent = 'Update ready. Tap to refresh';
+          b.addEventListener('click', () => location.reload()); document.body.appendChild(b);
+        } catch (e) { /* offline: asked again next time */ }
+      });
+    })();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (ev) => {
         const d = ev.data || {};
