@@ -1,0 +1,64 @@
+name: PG1 Sound tools check
+
+# When the stems tools change: install them, look for known vulnerabilities,
+# and split a made-up tune for real. No secrets, nothing published.
+
+on:
+  pull_request:
+    paths:
+      - scripts/music-requirements.txt
+      - scripts/music_stems.py
+      - .github/workflows/music-tools-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  stems:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q -r scripts/music-requirements.txt
+          python -c "import demucs, basic_pitch, librosa, torch; print('torch', torch.__version__)"
+      - name: Known vulnerabilities
+        run: |
+          # filelock is left out: its known issues need a second account on the
+          # same machine (this one is thrown away after each run), and the
+          # fixed versions need Python 3.11, which basic-pitch can't use here.
+          python -m pip freeze | sed 's/+cpu$//' | grep -v '^filelock==' > "$RUNNER_TEMP/installed.txt"
+          python -m venv "$RUNNER_TEMP/audit" && "$RUNNER_TEMP/audit/bin/pip" install -q pip-audit
+          "$RUNNER_TEMP/audit/bin/pip-audit" --no-deps --disable-pip -r "$RUNNER_TEMP/installed.txt"
+      - name: Split a made-up tune
+        run: |
+          python - <<'PY'
+          import numpy as np, soundfile as sf
+          sr, bpm = 44100, 120
+          t = np.arange(sr * 12) / sr
+          y = np.zeros_like(t)
+          for i, f in enumerate([220, 261.63, 329.63, 440] * 6):
+              a = i * 0.5; m = (t >= a) & (t < a + 0.45); x = t[m] - a
+              y[m] += 0.25 * np.sin(2 * np.pi * f * x) * np.exp(-3 * x) + 0.25 * np.sin(2 * np.pi * 55 * x)
+              k = (t >= a) & (t < a + 0.12); x = t[k] - a
+              y[k] += 0.5 * np.sin(2 * np.pi * 60 * x) * np.exp(-30 * x)
+          sf.write('tune.wav', np.stack([y, y], 1), sr)
+          PY
+          python scripts/music_stems.py tune.wav out > manifest.json
+          cat manifest.json
+          python - <<'PY'
+          import json, numpy as np, soundfile as sf
+          m = json.loads(open('manifest.json').read().strip().splitlines()[-1])
+          mix, sr = sf.read('tune.wav')
+          parts = [sf.read(m['stems'][s]) for s in ('drums', 'bass', 'vocals', 'other')]
+          assert all(r == sr and abs(len(p) - len(mix)) < 10 for p, r in parts)
+          n = min(len(p) for p, _ in parts)
+          err = np.sqrt(np.mean((sum(p[:n] for p, _ in parts) - mix[:n]) ** 2)) / np.sqrt(np.mean(mix[:n] ** 2))
+          print('parts add back up to the tune, difference', round(float(err), 3))
+          assert err < 0.25 and m['midi'] and 55 < m['bpm'] < 250 and m['key']
+          PY

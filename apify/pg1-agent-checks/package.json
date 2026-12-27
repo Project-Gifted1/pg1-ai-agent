@@ -7,5 +7,6 @@
   "main": "src/main.js",
   "scripts": { "start": "node src/main.js" },
   "dependencies": { "apify": "^3.2.0" },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "overrides": { "basic-ftp": "^6.2.8", "minimatch": "^11.0.28", "parse5": "^8.1.1", "parse5-htmlparser2-tree-adapter": "^8.0.2" }
 }
