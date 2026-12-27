@@ -1801,6 +1801,7 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
     tierSource = 'probe';
     if (auto && !recordingOn && pick !== current) switchTo(pick, { manual: false });
   };
+  const later = []; let wanted = null;
   let inner = null; let lastWorld = null; let lastDuration = 1200; let busy = null; let destroyed = false;
   // Recording: the tier stays as it is (a change rebuilds the view: a freeze on video).
   let recordingOn = false;
@@ -1820,11 +1821,12 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
     if (t === current && inner && !force) return busy;
     current = t;
     busy = (async () => {
-      const state = inner ? inner.cameraState() : null;
+      const state = inner ? inner.cameraState() : null; if (state) wanted = state.mode;
       const xray = inner ? inner.xray() : false; const names = inner ? inner.names() : true;
       if (inner) { inner.destroy(); inner = null; }
       inner = await build(state);
       if (inner) { inner.setXray(xray); inner.setNames(names); }
+      wanted = null; for (const [name, a] of later.splice(0)) call(name, ...a);
       container.dataset.tier = current;
       container.dataset.tierSource = tierSource;
       if (onQuality) onQuality({ tier: current, auto, manual });
@@ -1835,18 +1837,20 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
   try { inner = await build(null); } catch (e) { if (typeof console !== 'undefined') console.warn('[sandbox] 3D view unavailable:', e && e.message); inner = null; }
   if (!inner) return create2d(container, { onSelect });
   const call = (name, ...a) => (inner && inner[name] ? inner[name](...a) : undefined);
+  // A tap while the view is being rebuilt at another tier is kept, and done when it is back.
+  const act = (name, ...a) => { if (inner || destroyed) return call(name, ...a); later.push([name, a]); if (name === 'setView') wanted = a[0]; else if (name === 'select' && a[0]) wanted = 'follow'; return undefined; };
   return {
     renderer: 'webgl',
     update(next, o = {}) { lastWorld = next; lastDuration = o.duration || lastDuration; call('update', next, o); },
-    setView: (m) => call('setView', m), view: () => call('view'),
+    setView: (m) => act('setView', m), view: () => (inner ? call('view') : wanted),
     exploreAt: (x, y, h) => call('exploreAt', x, y, h),
     land: (id, o) => !!call('land', id, o), surfaceKind: (id) => call('surfaceKind', id) || null, onSurface: () => call('onSurface') || null,
     enter: (id) => !!call('enter', id), inside: () => call('inside') || null, floor: (d) => call('floor', d),
     setXray: (on) => call('setXray', on), xray: () => !!call('xray'),
     setNames: (on) => call('setNames', on), names: () => !!call('names'),
-    select: (id) => call('select', id), selected: () => call('selected'),
+    select: (id) => act('select', id), selected: () => call('selected'),
     clock: () => call('clock'),
-    followNext: (dir) => call('followNext', dir) || null,
+    followNext: (dir) => act('followNext', dir) || null,
     zoom: (k) => call('zoom', k),
     key: (e) => !!call('key', e),
     setRecording(on) { recordingOn = !!on; if (inner) { inner.setRecording(recordingOn); inner.governor.setAuto(auto && !recordingOn); } },

@@ -153,3 +153,23 @@ test('switching universes: the picture is always the one chosen', { skip, timeou
   if (process.env.SHOTS) { await page.waitForTimeout(2500); await page.locator('#sandbox-view').screenshot({ path: process.env.SHOTS + '/after.png', timeout: 120000 }); }
   assert.deepEqual(errors, []);
 });
+
+test('a tap while the view is rebuilt at another quality is not lost', { skip, timeout: 300000 }, async (t) => {
+  const store = createSandboxStore();
+  await createWorld(store, pg1Principal(), { name: 'Pg1-Universe', template: 'universe' });
+  const { server, origin } = await startServer(store);
+  const browser = await chromium.launch();
+  t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); __setSandboxViewerStore(null); });
+  const { page, errors } = await signedInPage(browser, origin);
+  await page.evaluate(() => openSandboxScreen());
+  await page.waitForFunction(() => sandboxState.world && sandboxState.world.id, null, { timeout: 60000 });
+  if (await page.locator('#sandbox-view').getAttribute('data-renderer') !== 'webgl') { t.skip('no WebGL in this browser'); return; }
+  const during = await page.evaluate(async () => {
+    const done = sandboxScene.setQuality('medium');           // the rebuild starts
+    const gone = !sandboxScene.inner; setSandboxView('tour');  // and Tour is tapped meanwhile
+    const pressed = document.querySelector('.sandbox-views [data-view="tour"]').getAttribute('aria-pressed');
+    await done; return { gone, pressed, view: sandboxScene.view() };
+  });
+  assert.deepEqual(during, { gone: true, pressed: 'true', view: 'tour' });
+  assert.deepEqual(errors, []);
+});
