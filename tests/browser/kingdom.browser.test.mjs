@@ -76,7 +76,7 @@ const IN_CI = !!process.env.CI;
 const DESKTOP_TIER = IN_CI ? 'phone' : 'cinematic';
 // The 412 px checks are of the Phone (Medium) tier's city: pinned everywhere,
 // since Auto starts a touch screen on Low (tier-probe.js).
-const forcePhoneTierInCi = (page) => page.evaluate(() => { try { localStorage.setItem('pg1_kingdom_quality', 'phone'); } catch (e) {} });
+const forcePhoneTierInCi = (page) => page.evaluate(() => { try { localStorage.setItem('pg1_city_quality', 'phone'); } catch (e) {} });
 const frameCount = (page) => page.evaluate(() => Number(document.getElementById('kingdom-view').dataset.frames || 0));
 // After a camera move (an instant jump; the camera's lift off rooftops eases
 // over about a second of scene time): wait until at least `n` more frames
@@ -244,6 +244,10 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   t.diagnostic(`live arrival: ${msFrame.toFixed(0)} ms per frame, waiting up to ${(liveWait / 1000).toFixed(0)} s`);
   const before = Number((await view(page)).attackers);
   const h = fixtureCallerHashes();
+  // Repeats are one wave only within the same clock minute (lib/defenseFeed.mjs
+  // WAVE_BUCKET_MS): start early in one, so a slow machine's waits between the
+  // first and the second probe do not straddle two minutes.
+  { const into = Date.now() % 60000; if (into > 8000) await page.waitForTimeout(60000 - into + 200); }
   const t0 = Date.now();
   control.addTelemetry({ event_type: 'tool_call', endpoint: '/api/mcp', status: 'unknown_tool', caller_hash: h.c, country_code: 'JP' });
   await page.waitForFunction(() => window.kingdomUi.status().live.length > 0, null, { timeout: liveWait, polling: 200 });
@@ -367,7 +371,7 @@ test(`desktop, ${IN_CI ? 'Phone tier (CI; Cinematic locally)' : 'Cinematic'}: th
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, colorScheme: 'dark' });
   await routeReplyFont(context);
-  await context.addInitScript((tier) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_kingdom_quality', tier); } catch (e) {} }, DESKTOP_TIER);
+  await context.addInitScript((tier) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_city_quality', tier); } catch (e) {} }, DESKTOP_TIER);
   const page = await context.newPage();
   await page.goto(origin + '/', { waitUntil: 'load' });
   await page.fill('#auth-user', 'operator'); await page.fill('#auth-pass', 'passkey'); await page.press('#auth-pass', 'Enter');

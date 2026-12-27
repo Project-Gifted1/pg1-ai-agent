@@ -20,7 +20,7 @@
 // pulses only while the feed answers; when it stops answering the badge
 // says "Feed paused — showing last real events" and nothing new plays.
 
-import { CINEMATIC_PHONE_NOTE, CINEMATIC_PHONE_LABEL } from './kingdom-look.js';
+import { CINEMATIC_PHONE_NOTE } from './kingdom-look.js';
 import { createEventStore, eventLine, enemyLine, defenceLine, dublinTime, verdictText, reasonLabel, replaySchedule, normalizeState, flagOf, originTag, plural, whenLabel, captionLine, tickerLine, countriesText, turnedAwayText, BADGE, GADGET_META } from './kingdom-data.js';
 
 export const KINGDOM_POLL_MS = 5000;
@@ -341,10 +341,10 @@ export function createKingdomUi({ creds, fetchImpl = (...a) => fetch(...a), doc 
 
   function markTier(t) {
     const sel = $('kingdom-quality');
-    // On a phone Cinematic is a choice by hand, never Auto's (kingdom-look.js autoAllowed).
+    // On a phone Cinematic may draw fewer pixels when frames run slow.
     const cin = sel && sel.querySelector('option[value="cinematic"]');
     const onPhone = !!((globalThis.matchMedia && globalThis.matchMedia('(pointer: coarse)').matches) || globalThis.innerWidth < 768);
-    if (cin && onPhone) { cin.textContent = CINEMATIC_PHONE_LABEL; cin.title = `Chosen by hand: ${CINEMATIC_PHONE_NOTE}`; }
+    if (cin && onPhone) { cin.title = CINEMATIC_PHONE_NOTE; }
     if (sel && t) { sel.value = t; sel.disabled = t === 'still'; }
   }
 

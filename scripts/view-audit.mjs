@@ -103,7 +103,7 @@ async function sandboxPage(browser, origin, tier, query = '') {
   await routeReplyFont(context);
   await context.addInitScript(GL_COUNT);
   await context.addInitScript(A07_MEMORY, 4);
-  await context.addInitScript((t) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_sandbox_quality', t); } catch (e) {} }, tier);
+  await context.addInitScript((t) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_universe_quality', t); } catch (e) {} }, tier);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -238,7 +238,7 @@ async function auditCity(browser) {
         await routeReplyFont(ctx);
         await ctx.addInitScript(GL_COUNT);
         await ctx.addInitScript(A07_MEMORY, 4);
-        await ctx.addInitScript(([off, t]) => { const n = Date.now; Date.now = () => n() + off; const D = Date; window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(n() + off); } static now() { return n() + off; } }; try { localStorage.setItem('pg1_theme', 'dark'); if (t !== 'auto') localStorage.setItem('pg1_kingdom_quality', t); } catch (e) {} }, [offset, tier]);
+        await ctx.addInitScript(([off, t]) => { const n = Date.now; Date.now = () => n() + off; const D = Date; window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(n() + off); } static now() { return n() + off; } }; try { localStorage.setItem('pg1_theme', 'dark'); if (t !== 'auto') localStorage.setItem('pg1_city_quality', t); } catch (e) {} }, [offset, tier]);
         const page = await ctx.newPage();
         const errors = [];
         page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));

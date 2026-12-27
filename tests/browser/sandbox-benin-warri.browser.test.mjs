@@ -88,7 +88,7 @@ function startServer(store) {
 async function signedInPage(browser, origin, { reducedMotion = 'no-preference' } = {}) {
   const context = await browser.newContext({ viewport: { width: 380, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark', reducedMotion });
   await routeReplyFont(context);
-  await context.addInitScript(() => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_sandbox_quality', 'low'); } catch (e) {} });
+  await context.addInitScript(() => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_universe_quality', 'low'); } catch (e) {} });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err && err.message || err) + ' @ ' + String(err && err.stack || '').split('\n').slice(1, 3).join(' | ')));
@@ -153,7 +153,7 @@ test('Benin\'s markets and animals in the viewer: a market, cattle, goats and fo
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); __setSandboxViewerStore(null); });
   const { page, errors, context } = await signedInPage(browser, origin, { reducedMotion: 'no-preference' });
-  await page.evaluate(() => { try { localStorage.setItem('pg1_sandbox_quality', 'medium'); } catch (e) {} });
+  await page.evaluate(() => { try { localStorage.setItem('pg1_universe_quality', 'medium'); } catch (e) {} });
   await page.evaluate((id) => openSandboxScreen(id), w.id);
   await page.waitForFunction(() => /^Step 60 · \d{3} entities/.test(document.getElementById('sandbox-tick').textContent), null, { timeout: 60000 });
   if (await page.locator('#sandbox-view').getAttribute('data-renderer') !== 'webgl') { t.skip('no WebGL'); await context.close(); return; }

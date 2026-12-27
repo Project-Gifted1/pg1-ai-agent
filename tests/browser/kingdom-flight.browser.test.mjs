@@ -37,7 +37,7 @@ async function audit(t, tier) {
   const browser = await chromium.launch({ executablePath, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); });
   const { page, errors } = await openPhonePage(browser, origin, { width: 412, height: 915, routeReplyFont });
-  await page.evaluate((x) => { try { localStorage.setItem('pg1_kingdom_quality', x); } catch (e) {} }, tier);
+  await page.evaluate((x) => { try { localStorage.setItem('pg1_city_quality', x); } catch (e) {} }, tier);
   await page.locator('#kingdom-mini').waitFor({ state: 'visible', timeout: 20000 });
   await page.locator('#kingdom-mini').click();
   await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.renderer === 'webgl' && !!window.kingdomUi.scene() && Number(document.getElementById('kingdom-view').dataset.frames || 0) > 2, null, { timeout: 300000 });

@@ -517,7 +517,12 @@
       .kd-overlay > * { background: rgba(10, 10, 11, 0.58); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
       .kd-countries { column-gap: 6px; row-gap: 0; font-size: 0.72rem; line-height: 1.25; }
       .kd-countries .kd-pop { font-size: 20px; }
-      .kd-ticker li:nth-child(n+2) { display: none; }
+      .kd-ticker li:nth-child(n+2), .kd-ticker[data-state="quiet"] { display: none; }
+      /* The controls on one row (it scrolls sideways if a word is long). */
+      .kd-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 3px; }
+      .kd-tools select, .kd-tools button { flex: 0 0 auto; padding: 0 6px; font-size: 0.68rem; }
+      .kd-tools select { -webkit-appearance: none; appearance: none; padding-right: 15px; background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9aa2' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 5px center / 7px; }
+      #kingdom-quality { min-width: 77px; }
       .kd-globe-pip { top: 6px; bottom: auto; right: 8px; width: 80px; height: 80px; }
       .kd-caption { left: 8px; right: 8px; bottom: 8px; padding: 6px 10px; font-size: 0.74rem; line-height: 1.3; background: rgba(10, 10, 11, 0.62); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
       .kd-caption > * { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -588,7 +593,7 @@
     .secret-once-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .secret-once button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #1d1d21; color: inherit; font: inherit; cursor: pointer; }
     /* Which world this is, on the view itself (the world list's label). */
-    .sandbox-world-badge { position: absolute; left: 8px; bottom: 8px; z-index: 2; max-width: calc(100% - 104px); padding: 4px 10px; border-radius: 999px; background: rgba(10,10,11,0.72); color: #e8e8ec; font: 600 0.72rem/1.3 var(--lx-font, system-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+    .sandbox-world-badge { position: absolute; left: 8px; bottom: 60px; z-index: 2; max-width: calc(100% - 104px); padding: 4px 10px; border-radius: 999px; background: rgba(10,10,11,0.72); color: #e8e8ec; font: 600 0.72rem/1.3 var(--lx-font, system-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
     .sandbox-world-badge[hidden] { display: none; }
     .sandbox-world-line { margin: 2px 0 6px; color: var(--lx-muted, #9a9aa3); font-size: 0.8rem; }
     /* A quota stopped Play: which one, and when it resets. */
@@ -636,6 +641,7 @@
        the map above the name tags and labels that pass under it. */
     .sandbox-minimap { z-index: 3; box-shadow: 0 2px 10px rgba(0,0,0,0.35); }
     @media (max-width: 480px) { .sandbox-minimap { width: 84px; height: 84px; } .sandbox-clock { max-width: calc(100% - 108px); } }
+    .sandbox-view[data-empty="true"] > *:not(.sandbox-pad) { visibility: hidden; }
     .sandbox-view .living-lab-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
     .sandbox-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .sandbox-controls select { min-height: var(--lx-tap); max-width: 100%; flex: 1 1 180px; padding: 0 10px; border-radius: var(--lx-radius-sm); border: 1px solid var(--lx-line-strong); background: var(--lx-card-2); color: var(--lx-text); font: inherit; }
@@ -4106,12 +4112,12 @@
       set('sandbox-history-timeline', h.timeline.map((t) => `<li data-tone="think"><div class="lx-card"><span class="lx-meta">${escapeHTML(t.when)}</span><p class="lx-sub">${escapeHTML(t.text)}</p><p class="lx-sub"><small>Source: ${escapeHTML(t.sources)}</small></p></div></li>`).join(''));
       set('sandbox-history-notes', h.notes.map((n) => `<li class="lx-row" data-tone="${n.head === 'The hard truth' ? 'over' : 'think'}"><span class="lx-dot"></span><span class="lx-row-main"><strong>${escapeHTML(n.head)}</strong></span><span class="lx-row-sub">${escapeHTML(n.text)}${n.sources ? ` <small>Source: ${escapeHTML(n.sources)}</small>` : ''}</span></li>`).join(''));
     }
-    function renderSandboxWorld(w, { keyframes = null, duration = null } = {}) {
+    function renderSandboxWorld(w, { keyframes = null, duration = null, note = '' } = {}) {
       sandboxState.world = w;
       const label = document.getElementById('sandbox-label');
       if (label) { label.textContent = w && w.label ? w.label : 'Simulation'; label.dataset.tone = w && w.blind ? 'over' : 'think'; }
       const tick = document.getElementById('sandbox-tick');
-      if (tick) tick.textContent = w ? `Step ${w.tick} · ${w.entity_count} entities${w.readOnly ? ' · read only' : ''}` : '';
+      if (tick) tick.textContent = w ? `Step ${w.tick} · ${w.entity_count} entities${w.readOnly ? ' · read only' : ''}` : note;
       // Which world this is: on the view (a badge) and over it (a line), as in the world list.
       const entry = w && (sandboxState.worlds || []).find((x) => x.id === w.id);
       const which = entry ? sandboxWorldLabel(entry) : w ? `${w.name} · ${String(w.id).slice(0, 8)}` : '';
@@ -4119,6 +4125,7 @@
       if (line) line.textContent = which;
       const view = document.getElementById('sandbox-view');
       if (view) {
+        view.dataset.empty = String(!w);
         let badge = view.querySelector('.sandbox-world-badge');
         if (!badge) { badge = document.createElement('div'); badge.className = 'sandbox-world-badge'; badge.setAttribute('aria-hidden', 'true'); view.appendChild(badge); }
         badge.textContent = entry ? [entry.name, entry.first ? 'your first universe' : '', entry.kind || ''].filter((x, i, all) => x && all.findIndex((y) => String(y).toLowerCase() === String(x).toLowerCase()) === i).join(' · ') : which;
@@ -4506,19 +4513,32 @@
       sandboxState.worldId = id || null;
       stopSandboxPlay();
       if (!id) { renderSandboxWorld(null); return; }
-      try { renderSandboxWorld((await sandboxRequest({ op: 'world', id })).world); } catch (e) { renderSandboxWorld(null); }
+      // Only the world still chosen is drawn: a slow answer for another one is
+      // dropped, and a world that will not load never leaves the last one on show.
+      const stale = () => sandboxState.worldId !== id;
+      if (!sandboxState.world || sandboxState.world.id !== id) renderSandboxWorld(null, { note: 'Loading this universe…' });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let w = null;
+        try { w = (await sandboxRequest({ op: 'world', id })).world; } catch (e) { w = null; }
+        if (stale()) return;
+        if (w && w.id === id) { renderSandboxWorld(w); return; }
+      }
+      renderSandboxWorld(null, { note: 'This universe could not be loaded just now. Nothing is lost: choose it again in a moment.' });
     }
     async function stepSandboxWorld(n, { glide = null } = {}) {
       if (!sandboxState.worldId || (sandboxState.world && sandboxState.world.readOnly)) return false;
+      const id = sandboxState.worldId;   // the answer is only drawn if this is still the world chosen
       // Only what changed comes back (the world we have is at this tick, roads included).
       const had = sandboxState.world && sandboxState.world.id === sandboxState.worldId ? sandboxState.world : null;
       try {
-        const out = await sandboxRequest({ op: 'step', id: sandboxState.worldId, steps: n || 1, ...(had ? { since: had.tick, have_roads: !!had.roads } : {}) });
+        const out = await sandboxRequest({ op: 'step', id, steps: n || 1, ...(had ? { since: had.tick, have_roads: !!had.roads } : {}) });
         hideSandboxQuota();
-        const merged = mergeSandboxChanges(had, out.world) || (await sandboxRequest({ op: 'world', id: sandboxState.worldId })).world;
+        const merged = mergeSandboxChanges(had, out.world) || (await sandboxRequest({ op: 'world', id })).world;
+        if (sandboxState.worldId !== id) return false;
         renderSandboxWorld(merged, { keyframes: out.keyframes || null, duration: glide || sandboxStepMs(n || 1) });
         return true;
       } catch (e) {
+        if (sandboxState.worldId !== id) return false;
         stopSandboxPlay();
         if (e.quota) showSandboxQuota(e);
         const tick = document.getElementById('sandbox-tick');
@@ -4596,7 +4616,7 @@
       sandboxState.worlds = list ? list.worlds : [];
       const select = document.getElementById('sandbox-world');
       if (select) select.innerHTML = sandboxState.worlds.length ? sandboxState.worlds.map((w) => `<option value="${escapeHTML(w.id)}">${escapeHTML(sandboxWorldLabel(w))}</option>`).join('') : '<option value="">No worlds yet</option>';
-      const pick = worldId && sandboxState.worlds.some((w) => w.id === worldId) ? worldId : (sandboxState.worlds[0] && sandboxState.worlds[0].id) || '';
+      const pick = worldId && sandboxState.worlds.some((w) => w.id === worldId) ? worldId : ((sandboxState.worlds.find((w) => w.first) || sandboxState.worlds[0] || {}).id || '');
       if (select) select.value = pick;
       await selectSandboxWorld(pick);
       showSandboxPanel(panel === 'experiments' ? 'experiments' : 'worlds');

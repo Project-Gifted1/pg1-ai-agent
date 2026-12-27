@@ -80,7 +80,7 @@ function startServer(store) {
 async function signedInPage(browser, origin, pace) {
   const context = await browser.newContext({ viewport: { width: 380, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   await routeReplyFont(context);
-  await context.addInitScript((p) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_sandbox_quality', 'low'); localStorage.setItem('pg1.sandbox.pace', String(p)); } catch (e) {} }, pace);
+  await context.addInitScript((p) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_universe_quality', 'low'); localStorage.setItem('pg1.sandbox.pace', String(p)); } catch (e) {} }, pace);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err && err.message || err)));

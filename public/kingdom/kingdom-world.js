@@ -499,6 +499,143 @@ function farTrafficMesh(THREE, cars, { lean = false, hide = [0, 0, 0, 0] } = {})
   return mesh;
 }
 
+// The city's own glow on the night haze and the low sky (linear, warm).
+export const CITY_GLOW = 0.055;
+// Street light on the ground after dark, without real lights: a soft warm
+// pool under a lamp every 32 m on both kerbs of every road (the 160 m grid
+// below), on whatever the ground is made of. suburbs: past the modelled city
+// the same streets and house lights go on to the horizon. Everything is
+// widened to the pixel's own footprint and fades to its average when smaller
+// than a pixel, so the far city is a glow, never crawling dashes.
+const STREET_LIGHT_GLSL = `
+varying vec3 vPgG;
+uniform float uDark;
+uniform float uSnow;
+float pgAcross(float d, float aw){ float w = sqrt(49.0 + aw * aw); float k = (d - 10.0) / w; return mix(exp(-0.5 * k * k) * 7.0 / w, 0.2, smoothstep(20.0, 60.0, aw)); }
+float pgAlong(float s, float aw){ float a = (fract(s / 32.0) - 0.5) * 32.0; return mix(exp(-a * a / 128.0), 0.62, smoothstep(4.0, 14.0, aw)); }
+float pgStreets(vec2 q, float aw){
+  float dx = abs(mod(q.x + 80.0, 160.0) - 80.0); float dz = abs(mod(q.y + 120.0, 160.0) - 80.0);
+  return pgAcross(dx, aw) * pgAlong(q.y, aw) + pgAcross(dz, aw) * pgAlong(q.x, aw);
+}`;
+// What each surface is made of, drawn in the shader (no texture to load) and
+// faded out before it is finer than a pixel: paving slabs with joints, worn
+// asphalt with its grain and patches, and mown grass in clumps and blades.
+const SURFACE_GLSL = `
+uniform sampler2D tNoise;
+float pgV(vec2 p){ vec2 i = floor(p); vec2 f = p - i; f = f * f * (3.0 - 2.0 * f); return texture2D(tNoise, (i + f + 0.5) / 256.0).r; }`;
+// The noise those use: one small random tile read once a sample (a phone's
+// GPU reads a texture far faster than it hashes), averaged far away by its mipmaps.
+export function noiseTile(THREE) {
+  const r = rng(4242); const d = new Uint8Array(256 * 256 * 4); for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = Math.floor(r() * 256); d[i + 3] = 255; }
+  const t = new THREE.DataTexture(d, 256, 256); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+}
+const SURFACES = {
+  paving: `vec2 sl = q / vec2(1.8, 1.2); sl.x += 0.5 * mod(floor(sl.y), 2.0); vec2 sf = abs(fract(sl) - 0.5); float near = 1.0 - smoothstep(0.12, 0.6, aw);
+    float tone = h3(floor(sl.x) + 40000.0, floor(sl.y) + 40000.0, 6.0) - 0.5; float joint = smoothstep(0.485, 0.497, max(sf.x, sf.y));
+    diffuseColor.rgb *= (1.0 + (pgV(q / 11.0) - 0.5) * 0.28 + (pgV(q / 47.0) - 0.5) * 0.22) * (1.0 + near * (tone * 0.2 - joint * 0.42));`,
+  asphalt: `float near = 1.0 - smoothstep(0.03, 0.2, aw);
+    diffuseColor.rgb *= 1.0 + (pgV(q / 6.0) - 0.5) * 0.3 + (pgV(q / 31.0) - 0.5) * 0.25 + near * (pgV(q * 14.0) - 0.5) * 0.45;`,
+  grass: `float near = 1.0 - smoothstep(0.05, 0.35, aw); float mid = 1.0 - smoothstep(0.6, 3.0, aw);
+    float clump = pgV(q / 1.7) * 0.6 + pgV(q / 0.55) * 0.4; float stripe = smoothstep(-0.2, 0.2, sin(q.x * 0.9));
+    diffuseColor.rgb *= vec3(0.78, 0.72, 0.62) * (0.92 + 0.16 * stripe * mid + (pgV(q / 23.0) - 0.5) * 0.5 + mid * (clump - 0.5) * 0.55 + near * (pgV(vec2(q.x * 26.0, q.y * 9.0)) - 0.5) * 0.8);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.05, 0.6), smoothstep(0.55, 0.85, pgV(q / 8.0 + 7.0)) * 0.6);`
+};
+export function streetLit(m, uniforms, { suburbs = false, surface = 'paving' } = {}) {
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPgG;').replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+      { vec4 pgP = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        pgP = instanceMatrix * pgP;
+      #endif
+      vPgG = (modelMatrix * pgP).xyz; }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + HASH_GLSL + SURFACE_GLSL + STREET_LIGHT_GLSL)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n{ vec2 q = vPgG.xz; float aw = max(max(fwidth(q.x), fwidth(q.y)), 0.001);\n${SURFACES[surface]}\n if (uSnow > 0.01) { float lie = smoothstep(0.15, 0.75, pgV(q / 5.0) * 0.6 + pgV(q / 1.1) * 0.25 + uSnow * ${surface === 'asphalt' ? '0.18' : surface === 'grass' ? '0.75' : '0.5'}); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), lie * uSnow); } }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (uDark > 0.01) {
+        vec2 q = vPgG.xz; float aw = max(max(fwidth(q.x), fwidth(q.y)), 0.01);
+        float s = pgStreets(q, aw);
+        totalEmissiveRadiance += diffuseColor.rgb * (vec3(1.0, 0.62, 0.3) * s * ${suburbs ? '(1.5 - 0.9 * smoothstep(500.0, 1300.0, length(q)))' : '1.5'} + vec3(0.05, 0.055, 0.075)) * uDark;
+        ${suburbs ? `float far = smoothstep(700.0, 1500.0, length(q));
+        if (far > 0.0) {
+          // Side streets every 80 m, thinner, and house lights in lit districts.
+          vec2 e = abs(fract(q / 80.0) - 0.5) * 80.0; float lw = max(3.0, aw);
+          float side = (exp(-pow((40.0 - e.x) / lw, 2.0)) + exp(-pow((40.0 - e.y) / lw, 2.0))) * 3.0 / lw;
+          side = mix(side, 0.13, smoothstep(12.0, 35.0, aw));
+          float town = mix(0.35, 1.0, h3(floor(q.x / 800.0) + 512.0, floor(q.y / 800.0) + 512.0, 9.0));
+          vec2 c = floor(q / 20.0); vec2 l = (fract(q / 20.0) - 0.5) * 20.0;
+          float lit = step(h3(c.x + 65536.0, c.y + 65536.0, 7.0), 0.4); float r = max(1.4, aw * 0.75);
+          float pt = mix(lit * exp(-dot(l, l) / (r * r)) * 1.96 / (r * r), 0.006, smoothstep(5.0, 11.0, aw));
+          vec3 warm = mix(vec3(1.0, 0.58, 0.28), vec3(1.0, 0.86, 0.68), h3(c.x + 65536.0, c.y + 65536.0, 3.0));
+          totalEmissiveRadiance += (vec3(1.0, 0.6, 0.3) * (s * 0.05 + side * 0.03) + warm * pt * 5.0) * town * far * uDark;
+        }` : ''}
+      }`);
+  };
+  m.customProgramCacheKey = () => `pg1-street-lit-${suburbs ? 'suburbs' : 'near'}-${surface}`;
+  return m;
+}
+
+// The river's surface, day and night, on every live tier in one draw call and
+// with no second drawing of the city: for each point of the water the view is
+// mirrored in moving ripples and followed to the bank it would hit. By day the
+// water shows the sky, the sun's glitter and the banks' buildings; by night
+// the lamps and lit windows, drawn out into columns. Rain roughens it.
+export function riverLights(THREE, uniforms) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...uniforms, uTime: { value: 0 }, uHor: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uFog: { value: new THREE.Color() }, uDensity: { value: 0 }, uLight: { value: 1 }, uRain: { value: 0 }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSun: { value: new THREE.Color() } },
+    fog: false,
+    vertexShader: 'varying vec3 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: `uniform float uDark; uniform float uTime; uniform vec3 uHor; uniform vec3 uZen; uniform vec3 uFog; uniform float uDensity; uniform float uLight; uniform float uRain; uniform vec3 uSunDir; uniform vec3 uSun; varying vec3 vP;
+      ${HASH_GLSL}
+      uniform sampler2D tNoise;
+      float nz(vec2 p){ vec2 i = floor(p); vec2 f = p - i; f = f * f * (3.0 - 2.0 * f); return texture2D(tNoise, (i + f + 0.5) / 256.0).r - 0.5; }
+      void main(){
+        vec3 V = vP - cameraPosition; float dist = length(V); V /= dist;
+        float calm = 1.0 / (1.0 + dist / 900.0);
+        vec2 p = vP.xz;
+        vec2 rip = vec2(nz(p / 5.0 + vec2(uTime * 0.35, 0.0)), nz(p / 5.0 + vec2(17.0, uTime * 0.3))) * 0.09
+                 + vec2(nz(p / 19.0 - vec2(uTime * 0.1, 3.0)), nz(p / 19.0 + vec2(5.0, uTime * 0.12))) * 0.05;
+        rip *= 1.0 + 0.8 * uRain;
+        vec3 N = normalize(vec3(rip.x * calm, 1.0, rip.y * calm));
+        vec3 R = reflect(V, N); R.y = abs(R.y) + 0.002;
+        float fres = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 5.0);
+        vec3 col = mix(uHor, uZen, smoothstep(0.0, 0.6, R.y));
+        // The sun's glitter: broken by the ripples, never a flat white sheet.
+        col += uSun * (pow(max(dot(R, uSunDir), 0.0), 240.0) * 14.0 + pow(max(dot(R, uSunDir), 0.0), 24.0) * 0.35) * (1.0 - uRain);
+        // Rough water stretches a light into a column towards the eye: walk from
+        // here, away from the camera and wavering with the ripples, to the bank.
+        vec2 d = normalize(V.xz + rip.yx * 0.5); float side = d.y < 0.0 ? -1.0 : 1.0;
+        float run = (${RIVER.z.toFixed(1)} + side * ${RIVER.half.toFixed(1)} - p.y) / (side * max(abs(d.y), 0.02));
+        float x = p.x + d.x * run; float aw = max(abs(dFdx(x)) + abs(dFdy(x)), 0.01);
+        float glint = 0.35 + 1.5 * smoothstep(-0.2, 0.35, nz(vec2(p.x / 2.2 + uTime * 0.5, p.y / 6.0)));
+        // The bank's lamps, one every 32 m.
+        float lx = (fract(x / 32.0) - 0.5) * 32.0; float lw = max(2.4, aw * 0.8);
+        float lamp = mix(exp(-lx * lx / (lw * lw)) * 2.4 / lw, 0.13, smoothstep(8.0, 24.0, aw)) * exp(-run / 170.0);
+        // The buildings behind: longer, fainter columns, each its own colour and strength.
+        float c = floor(x / 19.0) + 32768.0; float bx = (fract(x / 19.0) - 0.5) * 19.0; float h = h3(c, side + 3.0, 5.0);
+        float bld = mix(exp(-bx * bx / 30.0) * step(0.45, h) * (h - 0.2), 0.12, smoothstep(6.0, 16.0, aw)) * exp(-run / 420.0);
+        vec3 bc = mix(vec3(1.0, 0.7, 0.42), vec3(0.62, 0.8, 1.0), step(0.8, h3(c, side + 3.0, 2.0)));
+        // The banks themselves, upside down: the quay wall, then each building up to its height.
+        float up = run * R.y / max(length(R.xz), 0.05); float w = floor(x / 24.0) + 32768.0; float hb = h3(w, side + 3.0, 21.0);
+        float top = 15.0 + 12.0 * hb + 45.0 * step(0.86, hb); float soft = 1.5 + run * 0.05;
+        vec3 wall = mix(mix(vec3(0.42, 0.36, 0.28), vec3(0.34, 0.17, 0.12), step(0.35, hb)), vec3(0.17, 0.22, 0.28), step(0.7, hb));
+        wall *= 0.8 + 0.2 * step(0.5, fract(up / 3.6)) ;
+        wall = mix(vec3(0.3, 0.29, 0.27), wall, smoothstep(3.0, 5.0, up)) * (0.03 + 0.8 * uLight);
+        col = mix(col, wall, (1.0 - smoothstep(top - soft, top + soft, up)) * 0.85 * smoothstep(60.0, 18.0, aw));
+        // The water's own colour under the reflections.
+        vec3 body = mix(vec3(0.004, 0.009, 0.018), vec3(0.03, 0.075, 0.08), uLight);
+        col = mix(body, col, clamp(fres * 1.15 + 0.06, 0.0, 1.0));
+        col += (vec3(1.0, 0.66, 0.34) * lamp * 0.85 + bc * bld * 0.42) * glint * uDark;
+        // Rings where drops land, close to the eye.
+        if (uRain > 0.05) { vec2 rc = p / 1.6; vec2 ri = floor(rc) + 40000.0; float ph = fract(uTime * 1.3 + h3(ri.x, ri.y, 3.0)); float rr = length(fract(rc) - 0.5); col += (uHor * 0.5 + 0.02) * uRain * (1.0 - smoothstep(0.0, 0.05, abs(rr - ph * 0.42))) * (1.0 - ph) * exp(-dist / 160.0); }
+        float fd = max(dist - 400.0 * (1.0 - smoothstep(0.0011, 0.0018, uDensity)), 0.0); col = mix(col, uFog, 1.0 - exp(-uDensity * uDensity * fd * fd * 1.3));
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+}
+
 export function buildWorld(THREE, scene, settings, { waterMaterial = null, Reflector = null, brand = null, detail: facadeDetail = null } = {}) {
   const legacy = !!settings.legacy;
   const phone = settings.tier === 'phone' || legacy;
@@ -542,7 +679,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     bakedSky = new THREE.CanvasTexture(cv); bakedSky.mapping = THREE.EquirectangularReflectionMapping; bakedSky.colorSpace = THREE.SRGBColorSpace;
   }
   const facade = facadeMaterial(THREE, { reflective, envMap: bakedSky, detail: facadeDetail, interior: !settings.coarse && !legacy });
-  const leafWind = { uTime: { value: 0 }, uWind: { value: 0 } };
+  const leafWind = { uTime: { value: 0 }, uWind: { value: 0 }, uSnow: { value: 0 } };
   const root = named(new THREE.Group(), 'pg1-city');
   scene.add(root);
   const shadowed = (o) => { o.traverse((m) => { if (m.isMesh) { m.castShadow = !!settings.shadows; m.receiveShadow = !!settings.shadows; } }); return o; };
@@ -558,30 +695,10 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // nothing like the river's blue, so streets never read as flooded.
   const groundMat = mats.concrete.clone();
   groundMat.color.set(0x87827a);
-  const groundU = { uDark: { value: 0 } };
-  groundMat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, groundU);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPgG;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPgG = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPgG;\nuniform float uDark;\n' + HASH_GLSL)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      {
-        float far = smoothstep(700.0, 1500.0, length(vPgG.xz));
-        if (far > 0.0 && uDark > 0.01) {
-          vec2 q = vPgG.xz;
-          float aw = max(fwidth(q.x), fwidth(q.y));
-          // A lamp every 24 m along streets every 90 m (each way).
-          vec2 a = abs(fract(q / 90.0) - 0.5) * 90.0; vec2 b = abs(fract(q / 24.0) - 0.5) * 24.0;
-          float lw = max(0.9, aw * 0.7);
-          float lamp = max((1.0 - step(lw, a.x)) * (1.0 - step(lw, b.y)), (1.0 - step(lw, a.y)) * (1.0 - step(lw, b.x)));
-          // Windows and yards: a warm point in some 18 m cells, in lit districts.
-          vec2 c = floor(q / 18.0); vec2 l = fract(q / 18.0) - 0.5;
-          float pt = (1.0 - step(max(0.07, aw / 18.0), length(l))) * step(h3(c.x + 65536.0, c.y + 65536.0, 7.0), 0.35) * step(0.42, h3(floor(q.x / 800.0) + 512.0, floor(q.y / 800.0) + 512.0, 9.0));
-          vec3 warm = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.85, 0.65), h3(c.x + 65536.0, c.y + 65536.0, 3.0));
-          totalEmissiveRadiance += warm * max(lamp * 6.0, pt * 8.0) * far * uDark * min(1.0, 0.9 / max(aw, 0.9));
-        }
-      }`);
-  };
-  groundMat.customProgramCacheKey = () => 'pg1-ground-suburbs';
+  const groundU = { tNoise: { value: noiseTile(THREE) }, uDark: { value: 0 }, uSnow: leafWind.uSnow };
+  streetLit(groundMat, groundU, { suburbs: true });
+  streetLit(mats.asphalt, groundU, { surface: 'asphalt' }); streetLit(mats.sidewalk, groundU);
+  streetLit(mats.verge, groundU, { surface: 'grass' }); streetLit(mats.grass, groundU, { surface: 'grass' });
   // The ground (and the river) reach past the camera's far plane, so their
   // edge is never on screen (as the reel's render, cycles-reel/nov24-render).
   const north = GROUND_HALF + RIVER.z - RIVER.half; const south = GROUND_HALF - RIVER.z - RIVER.half;
@@ -625,6 +742,9 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   river.rotation.x = -Math.PI / 2; river.position.set(0, -3.2, RIVER.z);
   if (mirror) { river.material = riverMat.clone ? riverMat.clone() : riverMat; river.material.transparent = true; river.material.opacity = 0.45; river.material.depthWrite = false; if (river.material.uniforms) river.visible = false; }
   root.add(river);
+  const riverGlow = named(new THREE.Mesh(new THREE.PlaneGeometry(GROUND_HALF * 2, RIVER.half * 2), riverLights(THREE, groundU)), 'river-lights');
+  riverGlow.rotation.x = -Math.PI / 2; riverGlow.position.set(0, -3.1, RIVER.z);
+  if (!mirror) { root.add(riverGlow); river.visible = false; }
   // Stone embankments with railings and lamps.
   for (const side of [-1, 1]) {
     const bank = named(new THREE.Mesh(new THREE.BoxGeometry(GROUND_HALF * 2, 4.4, 2.4), mats.stone), 'embankment');
@@ -686,7 +806,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // each side of the river on a computer, 4 and 3 on a phone.
   const simCols = phone ? 4 : 6; const simRows = phone ? 3 : 4;
   const simRect = [simCols * GRID + ROAD_W, -(simRows * GRID + 40 + ROAD_W), RIVER.z + RIVER.half + simRows * GRID + ROAD_W];
-  const farTraffic = legacy ? null : farTrafficMesh(THREE, farTrafficCars({ radius: phone ? 1000 : 1600, grid: GRID, roadW: ROAD_W, hide: simRect, spread: phone ? 1.4 : 1 }), { lean: phone, hide: [...simRect, 0] });
+  const farTraffic = legacy ? null : farTrafficMesh(THREE, farTrafficCars({ radius: phone ? 1000 : 1600, grid: GRID, roadW: ROAD_W, hide: simRect, spread: phone ? 1.4 : 1 }), { lean: phone || !!settings.leanTrees, hide: [...simRect, 0] });
   if (farTraffic) root.add(farTraffic);
   // --- the skyline ---
   const r = rng(7);
@@ -931,7 +1051,17 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // The crowns sway with the real wind (a vertex offset, no extra draw call).
   mats.leaf.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, leafWind);
-    sh.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    // Leaves: light and dark tufts, and a ragged edge instead of a cut gem.
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uSnow;\nvarying vec3 vPgL;
+float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f); vec4 n = vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec3(1.0, 57.0, 113.0));
+  vec4 a = fract(sin(n) * 43758.5453); vec4 b = fract(sin(n + 113.0) * 43758.5453); vec4 c = mix(a, b, f.z); vec2 d = mix(c.xz, c.yw, f.x); return mix(d.x, d.y, f.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      { float aw = fwidth(vPgL.x) + fwidth(vPgL.y); float near = 1.0 - smoothstep(0.12, 0.5, aw); float n = pgL(vPgL * 3.2) * 0.6 + pgL(vPgL * 8.0) * 0.4;
+        float rim = abs(dot(normalize(vNormal), normalize(vViewPosition))); ${phone || settings.coarse ? '' : 'if (near > 0.3 && n > 0.35 + rim * 1.4) discard;'}
+        diffuseColor.rgb *= mix(1.0, 0.45 + 1.15 * n, near) * (0.8 + 0.12 * clamp(vPgL.y, -2.0, 2.0)) * vec3(1.15, 1.25, 0.95);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), uSnow * smoothstep(0.1, 1.4, vPgL.y + n)); }`);
+    sh.vertexShader = 'uniform float uTime;\nuniform float uWind;\nvarying vec3 vPgL;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vPgL = position;
       #ifdef USE_INSTANCING
         float ph = instanceMatrix[3].x * 0.07 + instanceMatrix[3].z * 0.05;
         float sway = (0.08 + uWind * 0.9) * (position.y + 2.2) * 0.25;
@@ -943,9 +1073,14 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // Crowns: on the desktop tiers, a clump of three rounded masses (an oval
   // canopy, not a gem); on the phone tiers the single low crown. Each tree
   // takes its own shade of green and size, so a row never looks stamped out.
-  const richTrees = !phone && !settings.leanCity;
+  const richTrees = !phone && !settings.leanCity && !settings.leanTrees;
   const crownGeo = (() => {
-    if (!richTrees) return new THREE.IcosahedronGeometry(2.2, 0);
+    if (legacy) return new THREE.IcosahedronGeometry(2.2, 0);
+    if (!richTrees) { // One rounded, uneven crown (80 triangles), smooth-shaded.
+      const g = new THREE.IcosahedronGeometry(2.2, 1); const p = g.attributes.position; const n = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i) / 2.2; const y = p.getY(i) / 2.2; const z = p.getZ(i) / 2.2; const k = 1 + 0.13 * Math.sin(x * 4.1 + 1) * Math.cos(z * 3.7) + 0.1 * Math.sin(y * 5.3 + z * 2); p.setXYZ(i, x * 2.2 * k, y * 2.2 * k, z * 2.2 * k); n.set([x, y, z], i * 3); }
+      g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); return g;
+    }
     const lumps = [[0, 0.2, 0, 1.9], [-0.95, -0.35, 0.45, 1.45], [0.9, -0.25, -0.4, 1.5], [0.15, -0.4, 0.95, 1.3]].map(([x, y, z, r]) => { const g = new THREE.IcosahedronGeometry(r, 1); g.translate(x, y, z); return g.toNonIndexed(); });
     const total = lumps.reduce((a, g) => a + g.attributes.position.count, 0); const out = new THREE.BufferGeometry();
     for (const name of ['position', 'normal']) { const arr = new Float32Array(total * 3); let o = 0; for (const g of lumps) { arr.set(g.attributes[name].array, o); o += g.attributes[name].array.length; } out.setAttribute(name, new THREE.BufferAttribute(arr, 3)); }
@@ -955,7 +1090,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   { const tc = rng(29); const shade = new THREE.Color();
     treeSpots.forEach(([x, z], i) => { const s = 0.82 + tc() * 0.4; set(trunks, i, x, 1.5 * s, z, 1, s, 1, 0); set(crowns, i, x, 4.4 * s, z, s, s * (1.05 + tc() * 0.2), s, i);
       if (richTrees) crowns.setColorAt(i, shade.setRGB(0.78 + tc() * 0.4, 0.85 + tc() * 0.3, 0.7 + tc() * 0.35)); }); }
-  root.add(trunks); root.add(crowns);
+  crowns.castShadow = !!settings.shadows; root.add(trunks); root.add(crowns);
 
   // --- the PG1 Tower ---
   const keep = named(new THREE.Group(), 'pg1-tower');
@@ -1287,11 +1422,11 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const lookFlags = { moon: false, glow: false };
 
   // --- the sky: a dusk gradient (warm horizon to deep blue) with a sun glow ---
-  const gradU = { uFog: { value: new THREE.Color(0x2a3550) }, uTop: { value: new THREE.Color(0x0e1a36) }, uMid: { value: new THREE.Color(0x3a4f86) }, uHorizon: { value: new THREE.Color(0xf09a5a) }, uSunDir: { value: new THREE.Vector3(-1, 0.05, 0) }, uGlow: { value: new THREE.Color(0xffc27a) } };
+  const gradU = { uFog: { value: new THREE.Color(0x2a3550) }, uTop: { value: new THREE.Color(0x0e1a36) }, uMid: { value: new THREE.Color(0x3a4f86) }, uHorizon: { value: new THREE.Color(0xf09a5a) }, uSunDir: { value: new THREE.Vector3(-1, 0.05, 0) }, uGlow: { value: new THREE.Color(0xffc27a) }, uCity: { value: 0 } };
   const sky = named(new THREE.Mesh(new THREE.SphereGeometry(7000, 32, 16), new THREE.ShaderMaterial({
     uniforms: gradU, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }',
-    fragmentShader: 'uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); gl_FragColor = vec4(c, 1.0); }'
+    fragmentShader: 'uniform float uCity; uniform vec3 uFog; uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uGlow; varying vec3 vD; void main(){ float h = clamp(vD.y, 0.0, 1.0); float s = max(dot(vD, normalize(uSunDir)), 0.0); vec3 hor = mix(uMid, uHorizon, pow(max(dot(normalize(vD.xz), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0), 2.5)); vec3 c = mix(hor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.15, 0.7, h)); c += uGlow * (pow(s, 12.0) * 0.35 + pow(s, 260.0) * 1.4) * (1.0 - h); c = mix(uFog, c, smoothstep(-0.01, 0.07, vD.y)); c += vec3(1.0, 0.62, 0.36) * uCity * smoothstep(-0.01, 0.07, vD.y) * exp(-max(vD.y, 0.0) * 9.0); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }'
   })), 'sky');
   scene.add(sky);
 
@@ -1357,6 +1492,8 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     // Wet roads after rain: smoother, so they mirror the lights.
     // 0 dry .. 1 soaked: the roughness drops (no screen-space reflections needed).
     setWet(wet) { const w = Math.max(0, Math.min(1, Number(wet) || 0)); mats.asphalt.roughness = 0.95 - 0.7 * w; mats.asphalt.metalness = 0.35 * w; mats.asphalt.color.setRGB(0.141 - 0.04 * w, 0.153 - 0.044 * w, 0.173 - 0.047 * w); wetNow = w; },
+    // Snow settles on the ground and the trees, thinner where cars pass.
+    setSnow(s) { leafWind.uSnow.value = Math.max(0, Math.min(1, Number(s) || 0)); },
     get wet() { return wetNow; },
     settleClouds(look) { for (const cu of cloudLayers) { cu.uCover.value = look.cover; cu.uDark.value = look.dark; } cloudLag = 0; },
     get billboardText() { return billboards[0] ? billboards[0].text : []; },
@@ -1397,22 +1534,24 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       sun.target.position.set(0, 0, 0);
       const moon = night === null ? 1 - light : night;
       const lit = lamps === null ? Math.max(dusk, moon) : lamps;
-      sun.intensity = 2.3 * light * (1 - storm * 0.55) * (0.85 + 0.15 * sunny) + 0.12 * moon;
+      sun.intensity = 2.3 * light * (1 - storm * 0.55) * (0.85 + 0.55 * sunny) + 0.12 * moon;
       // Crisp shadows under a clear sky, soft under cloud.
       if (sun.shadow) sun.shadow.radius = 1.5 + 5 * (1 - sunny);
       sun.color.setRGB(1, 0.6 + 0.32 * (1 - dusk) * light, 0.36 + 0.52 * (1 - dusk) * light).lerp(cool, moon * 0.8);
       // A night that still reads on a phone: moonlit blue fill, not black.
       // Kept low: enough to separate the buildings from the sky, still night.
       // Overcast and rain: softer, a little dimmer light (still day), never night.
-      // At night (the reel): dark walls lit by the street below and the windows, a dim moon.
-      hemi.intensity = 0.1 + 0.2 * light + 0.35 * light * (1 - storm * 0.2) + (lookFlags.moon ? 0.04 * moon : 0);
-      moonFill.intensity = lookFlags.moon ? 0.14 * moon * (1 - storm * 0.35) : 0;
+      // At night: a real moonlit fill, so walls, streets and trees keep their shape in the dark.
+      hemi.intensity = 0.1 + 0.2 * light + 0.35 * light * (1 - storm * 0.2) + (lookFlags.moon ? 0.45 * moon : 0);
+      moonFill.intensity = lookFlags.moon ? 0.6 * moon * (1 - storm * 0.35) : 0;
       moonFill.visible = moonFill.intensity > 0.001;
       gradU.uSunDir.value.copy(tmp);
-      gradU.uTop.value.setRGB(0.04 + 0.16 * light * (1 - 0.5 * dusk), 0.07 + 0.3 * light * (1 - 0.5 * dusk), 0.17 + 0.55 * light * (1 - 0.5 * dusk)); greyed(gradU.uTop.value, storm, light);
-      gradU.uMid.value.setRGB(0.18 + 0.4 * light * (1 - 0.5 * dusk), 0.25 + 0.45 * light * (1 - 0.5 * dusk), 0.45 + 0.4 * light * (1 - 0.5 * dusk)); greyed(gradU.uMid.value, storm, light);
+      // A clear day is blue, with strong sun; a grey one keeps its softer light.
+      const clearDay = light * light * sunny * (1 - storm) * (1 - dusk);
+      gradU.uTop.value.setRGB(0.04 + 0.16 * light * (1 - 0.5 * dusk), 0.07 + 0.3 * light * (1 - 0.5 * dusk), 0.17 + 0.55 * light * (1 - 0.5 * dusk)); gradU.uTop.value.lerp(nightC.setRGB(0.09, 0.24, 0.66), clearDay); greyed(gradU.uTop.value, storm, light);
+      gradU.uMid.value.setRGB(0.18 + 0.4 * light * (1 - 0.5 * dusk), 0.25 + 0.45 * light * (1 - 0.5 * dusk), 0.45 + 0.4 * light * (1 - 0.5 * dusk)); gradU.uMid.value.lerp(nightC.setRGB(0.24, 0.46, 0.84), clearDay); greyed(gradU.uMid.value, storm, light);
       // Golden hour, not red: the horizon stays amber-peach (red is the enemy's colour).
-      gradU.uHorizon.value.setRGB(0.95, 0.74 + 0.16 * (1 - dusk), 0.52 + 0.36 * (1 - dusk)).multiplyScalar(0.25 + 0.75 * light); greyed(gradU.uHorizon.value, storm, light);
+      gradU.uHorizon.value.setRGB(0.95, 0.74 + 0.16 * (1 - dusk), 0.52 + 0.36 * (1 - dusk)).multiplyScalar(0.25 + 0.75 * light); gradU.uHorizon.value.lerp(nightC.setRGB(0.52, 0.68, 0.9), clearDay * 0.8); greyed(gradU.uHorizon.value, storm, light);
       gradU.uGlow.value.setRGB(1, 0.84, 0.62).multiplyScalar(Math.max(0.08, dusk) * (1 - storm));
       // Night (the reel's grade): a darker sky with real contrast, from the
       // horizon (0.035, 0.045, 0.085) to the zenith (0.004, 0.01, 0.04).
@@ -1454,13 +1593,17 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
       // The paint catches the street light after dark (no real lights: a little emission).
       mats.lanePaint.emissiveIntensity = 0.03 + 0.1 * lit;
       groundU.uDark.value = lit;
+      { const u = riverGlow.material.uniforms; u.uTime.value = t % 4096; u.uLight.value = light * (1 - 0.45 * storm); u.uRain.value = wetNow; u.uSunDir.value.copy(tmp).normalize();
+        u.uSun.value.setRGB(1, 0.86 - 0.2 * dusk, 0.68 - 0.3 * dusk).multiplyScalar(light * sunny * (1 - storm));
+        u.uHor.value.copy(gradU.uMid.value).lerp(gradU.uHorizon.value, 0.35 * light); u.uZen.value.copy(gradU.uTop.value); if (fogColor) u.uFog.value.copy(fogColor); if (scene.fog) u.uDensity.value = scene.fog.density; }
+      gradU.uCity.value = CITY_GLOW * moon;   // the haze carries the same glow (kingdom-scene.js), so there is no seam at the horizon
       // The fog bank at night: the night haze's own blue, faint (pale grey puffs read as ghost towers).
       for (const f of fog.children) { f.material.color.setRGB(0.27, 0.29, 0.34).lerp(fogPuffNight, lit); f.material.opacity = 0.3 * (1 - 0.45 * lit); }
       // The plain river (no water shader, the phone tiers) goes near black at night, as the reel's.
       if (!riverMat.uniforms && riverMat.isMeshStandardMaterial) { riverMat.emissiveIntensity = 0.6 * (1 - 0.85 * lit); riverMat.envMapIntensity = 1 - 0.96 * lit; riverMat.roughness = 0.25 + 0.7 * lit; riverMat.metalness = 0.1 * (1 - lit); riverMat.color.setRGB(0.024 + 0.0 * lit, 0.07, 0.14).lerp(riverNight, lit); }
       if (farTraffic) { farTraffic.userData.uniforms.uTime.value = t; farTraffic.userData.uniforms.uGlow.value = 0.15 + 2.6 * lit; }
       poolMat.opacity = Math.max(0, lit * (1 - 0.6 * light) - 0.25) * 0.9; lampPools.visible = poolMat.opacity > 0.01;
-      streakMat.opacity = 0.25 + 0.7 * lit;
+      streaks.visible = !!mirror; streakMat.opacity = 0.25; // by day and night the water shows the banks themselves (riverLights)
       // Streaks shimmer with the ripples.
       for (let i = 0; i < streakSeeds.length; i++) { const s = streakSeeds[i]; const w = 1 + 0.35 * Math.sin(t * 2.2 + s.ph); set(streaks, i, s.x + Math.sin(t * 0.8 + s.ph) * 0.6, -3.0, RIVER.z + s.side * (RIVER.half - s.len / 2 - 1), w * 1.2, s.len, 1, 0, -Math.PI / 2); }
       streaks.instanceMatrix.needsUpdate = true;

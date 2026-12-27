@@ -40,7 +40,7 @@ export const TIER_SETTINGS = Object.freeze({
   cinematic: Object.freeze({ pixelRatio: 2, cascades: 4, shadowMapSize: 8192, gtao: true, bloom: true, aa: 'taa', water: true, sky: 'physical', textures: true, grass: 1.6, forest: 1.4, targetFps: 30, streets: true, coast: true, ibl: true, lod: 160, reflect: 'planar', dof: true, ease: 1.6, foliage: 120000, foliageRadius: 95 })
 });
 
-export const QUALITY_KEY = 'pg1_sandbox_quality';
+export const QUALITY_KEY = 'pg1_universe_quality';
 
 // The starting tier: a saved choice wins; otherwise from the device.
 export function pickTier({ coarse = false, memory = 0, cores = 0, saved = null } = {}) {
@@ -79,6 +79,26 @@ export function createGovernor({ tier = 'high', budgetMs = 1000 / 60, window = 1
       }
       return current;
     }
+  };
+}
+
+// Best first needs a quick way down: when every frame for a while is far over
+// budget (under about 14 fps for a 30 fps view), this fires once, and the
+// view goes straight to Medium instead of giving things up one by one. One
+// good frame starts the count again and the first seconds (shaders compiling,
+// textures loading) never count, so a hitch is not taken for a slow device.
+export function createSlowWatch({ budgetMs = 1000 / 30, factor = 2.2, frames = 6, holdMs = 4000, warmupMs = 4000 } = {}) {
+  let lived = 0; let n = 0; let sum = 0; let fired = false;
+  return {
+    sample(ms) {
+      if (fired || !(ms > 0)) return false;
+      lived += ms; if (lived < warmupMs) return false;
+      if (ms <= budgetMs * factor) { n = 0; sum = 0; return false; }
+      n++; sum += ms;
+      if (n >= frames && sum >= holdMs) { fired = true; return true; }
+      return false;
+    },
+    reset() { lived = 0; n = 0; sum = 0; fired = false; }
   };
 }
 

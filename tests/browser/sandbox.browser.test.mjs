@@ -351,7 +351,7 @@ test('quality tiers at 380 px: each tier draws the universe, the picker shows an
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); __setSandboxViewerStore(null); });
   for (const tier of ['low', 'medium', 'high', 'ultra']) {
     const { page, errors, context } = await signedInPage(browser, origin);
-    await page.evaluate((v) => { localStorage.setItem('pg1_sandbox_quality', v); }, tier);
+    await page.evaluate((v) => { localStorage.setItem('pg1_universe_quality', v); }, tier);
     await page.evaluate((id) => openSandboxScreen(id), uni.id);
     await page.waitForFunction(() => /^Step 40 · /.test(document.getElementById('sandbox-tick').textContent), null, { timeout: 60000 });
     const view = page.locator('#sandbox-view');
@@ -372,18 +372,18 @@ test('quality tiers at 380 px: each tier draws the universe, the picker shows an
   }
   // The picker switches tiers in place and keeps the world.
   const { page, errors } = await signedInPage(browser, origin);
-  await page.evaluate(() => localStorage.removeItem('pg1_sandbox_quality'));
+  await page.evaluate(() => localStorage.removeItem('pg1_universe_quality'));
   await page.evaluate((id) => openSandboxScreen(id), uni.id);
   await page.waitForFunction(() => /^Step 40 · /.test(document.getElementById('sandbox-tick').textContent), null, { timeout: 60000 });
   if (await page.locator('#sandbox-view').getAttribute('data-renderer') === 'webgl') {
-    assert.match(await page.locator('#sandbox-quality option[value="auto"]').innerText(), /^Auto \((Ultra|High|Medium|Low)\)$/);
+    assert.match(await page.locator('#sandbox-quality option[value="auto"]').innerText(), /^Auto \((Cinematic|Ultra|High|Medium|Low)\)$/);
     const markers = await page.locator('#sandbox-view').getAttribute('data-markers');
     await page.selectOption('#sandbox-quality', 'low');
     await page.waitForFunction(() => document.getElementById('sandbox-view').dataset.tier === 'low', null, { timeout: 60000 });
-    assert.equal(await page.evaluate(() => localStorage.getItem('pg1_sandbox_quality')), 'low');
+    assert.equal(await page.evaluate(() => localStorage.getItem('pg1_universe_quality')), 'low');
     assert.equal(await page.locator('#sandbox-view').getAttribute('data-markers'), markers, 'the same world after the switch');
     await page.selectOption('#sandbox-quality', 'auto');
-    await page.waitForFunction(() => localStorage.getItem('pg1_sandbox_quality') === 'auto', null, { timeout: 60000 });
+    await page.waitForFunction(() => localStorage.getItem('pg1_universe_quality') === 'auto', null, { timeout: 60000 });
   }
   assert.deepEqual(errors, []);
 });

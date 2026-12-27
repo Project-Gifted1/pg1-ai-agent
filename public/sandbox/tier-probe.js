@@ -90,10 +90,10 @@ export function debugOn(search) {
 // The probe's pick is kept on this device for a week, so later visits start
 // on it straight away (the governor still steps down if frames run slow).
 export const PROBE_CACHE_MS = 7 * 24 * 3600 * 1000;
-export function readProbeCache(storage, key, now = Date.now()) {
+export function readProbeCache(storage, key, now = Date.now(), allowed = AUTO_TIERS) {
   try {
     const v = JSON.parse(storage.getItem(key) || 'null');
-    if (v && AUTO_TIERS.includes(v.tier) && Number.isFinite(v.at) && now - v.at >= 0 && now - v.at < PROBE_CACHE_MS) return v.tier;
+    if (v && allowed.includes(v.tier) && Number.isFinite(v.at) && now - v.at >= 0 && now - v.at < PROBE_CACHE_MS) return v.tier;
   } catch (e) { /* none */ }
   return null;
 }

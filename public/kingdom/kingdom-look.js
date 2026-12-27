@@ -131,7 +131,6 @@ export function minRenderScale({ coarse = false } = {}) {
 // 0.52 on a Galaxy A07), so on a phone Auto never picks it: it stays a
 // choice by hand, marked in the menu.
 export function autoAllowed(tier, { coarse = false } = {}) {
-  if (coarse && tier === 'cinematic') return false;
   return ['legacy', 'phone', 'balanced', 'cinematic'].includes(tier);
 }
 export const CINEMATIC_PHONE_NOTE = 'may look softer on this phone';
@@ -179,10 +178,10 @@ export function createEffectLadder({ budgetMs = 1000 / 30, window = 30, rungs = 
 // The Showcase grades (sandbox/showcase-look.js GRADES), without the grain
 // on a phone (grain costs a hash per pixel and reads as noise when upscaled).
 export const LIVE_GRADES = Object.freeze({
-  // Night (the reel's grade): darker, with real contrast (blacks stay black,
-  // only a touch of blue lifted into them), a soft vignette.
-  night: Object.freeze({ shadows: [0.0, 0.006, 0.018], highlights: [1.06, 0.99, 0.9], contrast: 1.22, saturation: 1.1, vignette: 0.3 }),
-  rain: Object.freeze({ shadows: [0.0, 0.008, 0.022], highlights: [1.07, 0.98, 0.89], contrast: 1.22, saturation: 1.06, vignette: 0.32 }),
+  // Night: contrast in the lights, blue lifted into the darks (the grade
+  // never crushes them to black: finishShader's floor), a soft vignette.
+  night: Object.freeze({ shadows: [0.008, 0.014, 0.03], highlights: [1.06, 0.99, 0.9], contrast: 1.1, saturation: 1.1, vignette: 0.3 }),
+  rain: Object.freeze({ shadows: [0.008, 0.015, 0.032], highlights: [1.07, 0.98, 0.89], contrast: 1.1, saturation: 1.06, vignette: 0.32 }),
   dusk: Object.freeze({ shadows: [0.02, 0.02, 0.045], highlights: [1.1, 1.0, 0.86], contrast: 1.08, saturation: 1.08, vignette: 0.3 }),
   day: Object.freeze({ shadows: [0.0, 0.012, 0.03], highlights: [1.05, 1.01, 0.94], contrast: 1.08, saturation: 1.1, vignette: 0.24 })
 });
@@ -244,7 +243,8 @@ export function finishShader({ film = false } = {}) {
           float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
           c += uLift * (1.0 - smoothstep(0.0, 0.55, l));
           c *= mix(vec3(1.0), uGain, smoothstep(0.35, 1.0, l));
-          c = (c - 0.5) * uContrast + 0.5;
+          // Contrast, but dark detail is only darkened a little, never cut to black.
+          c = max((c - 0.5) * uContrast + 0.5, c * 0.82);
           float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));
           c = mix(vec3(l2), c, uSaturation);
           vec2 q = (vUv - 0.5) * vec2(uAspect, 1.0) / max(uAspect, 1.0);

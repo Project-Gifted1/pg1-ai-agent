@@ -131,7 +131,7 @@ export function createAtmosphere(THREE, scene, { tier = 'medium', coarse = false
         if (target) { lookDir.copy(target).sub(camera.position); const d = lookDir.length(); if (d > 0.01) u.uCam.value.addScaledVector(lookDir, Math.min(22, d * 0.5) / d); }
         u.uTime.value = t; u.uSpeed.value = speed; u.uLen.value = len; u.uSway.value = sway;
         u.uWind.value.set(wind * 0.8, wind * 0.35);
-        u.uOpacity.value = Math.min(1, amount * 1.3) * (obj === rain ? 0.5 + 0.3 * day : 0.8);
+        u.uOpacity.value = Math.min(1, amount * 1.3) * (obj === rain ? 0.2 + 0.14 * day : 0.8);
         u.uColor.value.setRGB(obj === rain ? 0.55 + 0.25 * day : 0.9, obj === rain ? 0.6 + 0.25 * day : 0.92, obj === rain ? 0.66 + 0.24 * day : 0.96);
         // Fewer drops in light rain: the draw range follows the amount.
         const per = obj === rain ? 2 : 1; const total = obj.geometry.attributes.aEnd.count / per;

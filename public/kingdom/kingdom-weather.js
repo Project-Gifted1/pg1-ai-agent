@@ -25,6 +25,11 @@ function ringTexture(THREE) {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+// A round, soft point: a bare point is a square block on a sharp screen.
+function softDot(THREE) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 32; const g = cv.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(cv);
+}
 // The moon's disc lit for its phase (0 new, 0.5 full).
 export function drawMoon(g, size, phase) {
   const r = size / 2 - 2; const c = size / 2;
@@ -61,11 +66,11 @@ export function createWeatherFx(THREE, scene, world, settings) {
   rain.frustumCulled = false; rain.visible = false; root.add(rain);
 
   // --- snow ---
-  const nSnow = Math.round(2500 * scale);
+  const nSnow = Math.round((Math.round(2500 * scale)) * 2.5);
   const snowPos = new Float32Array(nSnow * 3);
   for (let i = 0; i < nSnow; i++) { snowPos[i * 3] = (Math.random() - 0.5) * BOX; snowPos[i * 3 + 1] = Math.random() * TOP; snowPos[i * 3 + 2] = (Math.random() - 0.5) * BOX; }
   const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
-  const snow = named(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xf3f6fa, size: 1.1, transparent: true, opacity: 0, depthWrite: false })), 'snow');
+  const snow = named(new THREE.Points(snowGeo, new THREE.PointsMaterial({ map: softDot(THREE), color: 0xf3f6fa, size: 0.55, transparent: true, opacity: 0, depthWrite: false })), 'snow');
   snow.frustumCulled = false; snow.visible = false; root.add(snow);
 
   // --- ripples on the river and in puddles; the puddles themselves ---
@@ -103,7 +108,8 @@ export function createWeatherFx(THREE, scene, world, settings) {
   const starPos = new Float32Array(nStars * 3);
   for (let i = 0; i < nStars; i++) { const u = Math.random() * Math.PI * 2; const v = 0.08 + Math.random() * 0.92; const rr = Math.sqrt(1 - v * v); starPos[i * 3] = Math.cos(u) * rr * 6000; starPos[i * 3 + 1] = v * 6000; starPos[i * 3 + 2] = Math.sin(u) * rr * 6000; }
   const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const stars = named(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false })), 'stars');
+  // Round, soft points (a bare point is a square block on a sharp screen).
+  const stars = named(new THREE.Points(starGeo, new THREE.PointsMaterial({ map: softDot(THREE), color: 0xffffff, size: 2.4, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false })), 'stars');
   stars.frustumCulled = false; root.add(stars);
   const moonCv = document.createElement('canvas'); moonCv.width = moonCv.height = 128;
   const moonTex = new THREE.CanvasTexture(moonCv); moonTex.colorSpace = THREE.SRGBColorSpace;

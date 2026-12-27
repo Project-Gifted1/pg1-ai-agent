@@ -40,6 +40,8 @@ void main() {
   col += uSunColor * (pow(s, 900.0) * 6.0 + pow(s, 24.0) * 0.35 + pow(s, 4.0) * 0.12);
   col = mix(col, vec3(0.0, 0.0, 0.004) + uSunColor * pow(s, 1200.0) * 8.0, uSpace);
   gl_FragColor = vec4(col, uAlpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
 // Stars and the galaxy band: at least STAR_PX (CSS) pixels across, and no
@@ -386,7 +388,7 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
     // Splat weights for the textured ground: grass, sand, rock, snow.
     const splatOf = (x, z, y, edge, cl, snowAmt) => {
       let ws = 0; let wr = smooth(500, 750, y); let wn = Math.max(smooth(800, 950, y), snowAmt);
-      if (edge !== null && edge < 45) { if (cl === 'cold') { wr = Math.max(wr, 0.6); ws = 0.4; } else ws = 1; wn = 0; }
+      if (edge !== null && edge < 105) { const b = smooth(105, 25, edge); if (cl === 'cold') { wr = Math.max(wr, 0.6 * b); ws = 0.4 * b; } else ws = b; wn *= 1 - b; }
       for (const l of lakes) { const d = Math.hypot(x - l.sx, z - l.sz) - l.radius; if (d < 25) ws = Math.max(ws, smooth(25, 2, d)); }
       ws = Math.min(1, ws); wr = Math.min(1 - ws, wr); wn = Math.min(1 - ws - wr, wn);
       return [Math.max(0, 1 - ws - wr - wn), ws, wr, wn];
@@ -475,7 +477,8 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
         let sSnow = 0;
         if (cl === 'cold') { tmpC.lerp(coldGrass, 0.6); const n2 = noise(x / 140, z / 140, 3); if (n2 > 0.08) { sSnow = Math.min(0.85, (n2 - 0.08) * 5); tmpC.lerp(snow, sSnow); } }
         if (cl === 'maritime') tmpC.lerp(maritime, 0.5);
-        if (edge < 45) tmpC.copy(sand).lerp(cl === 'cold' ? pebbles : sand, 0.6);
+        // Grass thins into the beach over two cells of the grid, so the shore is a line, not teeth.
+        if (edge < 105) tmpC.lerp(tmpCol2.copy(sand).lerp(cl === 'cold' ? pebbles : sand, 0.6), smooth(105, 25, edge));
         // Wet sand at the waterline, darker where the waves reach.
         if (edge < 7 && edge > -2) tmpC.lerp(wetSand, smooth(7, 0, edge) * 0.65);
         if (edge < -2) tmpC.copy(seabed).lerp(deep, Math.min(1, -edge / 400));
@@ -494,7 +497,7 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
     }
     // The sea: one wide plane at sea level, over everything below it.
     if (islands.length) {
-      const sg = new THREE.CircleGeometry(R * 0.6, 96);
+      const sg = new THREE.CircleGeometry(R * 0.6, 96); env.seaR = R * 0.6;
       sg.rotateX(-Math.PI / 2);
       let seaMesh;
       if (qual.water) {
@@ -658,8 +661,8 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
     env.space = smooth(spaceAlt * 0.45, spaceAlt, cameraAlt);
     const sp = env.space;
     skyU.uSunDir.value.copy(sunDir);
-    skyU.uTop.value.setRGB(lerp(0.01, 0.16, day), lerp(0.02, 0.42, day), lerp(0.06, 0.86, day));
-    skyU.uHorizon.value.setRGB(lerp(0.05, 0.74, day) + dusk * 0.5, lerp(0.07, 0.85, day) + dusk * 0.18, lerp(0.14, 0.95, day) - dusk * 0.1);
+    skyU.uTop.value.setRGB(lerp(0.012, 0.16, day), lerp(0.028, 0.42, day), lerp(0.09, 0.86, day));
+    skyU.uHorizon.value.setRGB(lerp(0.05, 0.46, day) + dusk * 0.5, lerp(0.08, 0.66, day) + dusk * 0.18, lerp(0.17, 0.9, day) - dusk * 0.1);
     skyU.uGround.value.setRGB(lerp(0.02, 0.36, day), lerp(0.03, 0.42, day), lerp(0.04, 0.32, day));
     skyU.uSunColor.value.setRGB(1, lerp(0.55, 0.95, day * (1 - dusk * 0.5)), lerp(0.3, 0.84, day * (1 - dusk * 0.6)));
     skyU.uSpace.value = sp;
@@ -679,10 +682,10 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
     sun.intensity = lerp(0.0, 2.1, day) * (1 - dusk * 0.35) + sp * 1.6;
     sun.color.setRGB(1, lerp(0.6, 0.96, day), lerp(0.4, 0.88, day));
     // A moonlit night: blue and dim, but land, sea and buildings still read apart on a phone.
-    hemi.intensity = lerp(0.2, 0.62, day) + sp * 0.1;
+    hemi.intensity = lerp(1.15, 0.62, day) + sp * 0.1;
     hemi.color.setRGB(lerp(0.3, 0.8, day), lerp(0.38, 0.9, day), lerp(0.72, 1, day));
-    hemi.groundColor.setRGB(lerp(0.05, 0.29, day), lerp(0.06, 0.35, day), lerp(0.1, 0.23, day));
-    moonLight.intensity = env.night * 0.45 * (1 - sp);
+    hemi.groundColor.setRGB(lerp(0.1, 0.29, day), lerp(0.12, 0.35, day), lerp(0.18, 0.23, day));
+    moonLight.intensity = env.night * 1.5 * (1 - sp);
     // The weather (none in space): less sun under cloud, a greyer sky, a
     // flash of lightning lighting everything for a moment.
     const W = env.weather; const wk = 1 - sp;
@@ -692,14 +695,15 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
     sun.intensity *= dim; moonLight.intensity *= 1 - W.dark * 0.6 * wk;
     hemi.intensity = hemi.intensity * (1 - W.dark * 0.4 * wk) + W.flash * 2.2 * wk;
     if (W.dark > 0.01 && wk > 0) {
-      const g = W.dark * 0.8 * wk; const grey = lerp(0.05, 0.56, day);
+      const g = W.dark * 0.8 * wk; const grey = lerp(0.1, 0.56, day);
       skyU.uTop.value.lerp(tmpCol.setRGB(grey * 0.92, grey * 0.95, grey), g);
       skyU.uHorizon.value.lerp(tmpCol.setRGB(grey * 1.05, grey * 1.07, grey * 1.1), g);
       skyU.uSunColor.value.multiplyScalar(1 - W.dark * 0.8 * wk);
     }
     // The sky's own light (image-based, Medium and up) dims under cloud too.
-    scene.environmentIntensity = 1 - W.dark * 0.7 * wk;
-    if (sky2) { sky.renderOrder = -9.5; skyU.uAlpha.value = Math.min(1, W.dark * 1.3 * wk); sky.visible = skyU.uAlpha.value > 0.02; }
+    // At night it is nearly gone: a sun below the horizon would leave the land a stale yellow.
+    scene.environmentIntensity = (1 - W.dark * 0.45 * wk) * lerp(0.1, 1, day);
+    if (sky2) { sky.renderOrder = -9.5; skyU.uAlpha.value = Math.min(1, 0.88 + W.dark * wk) * wk; /* blue by day: the physical sky alone washes out to white here */ sky.visible = skyU.uAlpha.value > 0.02; }
     if (sky2) { const u = sky2.material.uniforms; if (u.turbidity) u.turbidity.value = 2 + W.dark * 14 * wk; if (u.rayleigh) u.rayleigh.value = 1.2 - W.dark * 0.8 * wk; if (u.mieCoefficient) u.mieCoefficient.value = 0.005 + W.fog * 0.03 * wk; }
     if (csm) {
       // The cascades carry the sunlight; the plain sun stays dark.
@@ -727,8 +731,11 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
       // Mist, rain and snow close the distance in (only near the ground).
       const low = 1 - smooth(200, 2500, Math.max(cameraAlt, camera.position.y));
       scene.fog.density += (W.fog * 0.0026 + W.rain * 0.00045 + W.snow * 0.0006) * wk * low;
+      // The far sea ends in haze of the sky's own colour, so there is no line where it stops.
+      if (env.seaR) scene.fog.density = Math.max(scene.fog.density, (1.5 / env.seaR) * (1 - sp));
       if (qual.offline) scene.fog.density *= SHOWCASE_FOG;
-      if (W.dark > 0.01 || W.fog > 0.01) { const sg = 1 - W.dark * 0.45; scene.fog.color.lerp(tmpCol.setRGB(lerp(0.06, 0.6, day) * sg, lerp(0.065, 0.63, day) * sg, lerp(0.08, 0.66, day) * sg), Math.min(1, (W.dark + W.fog * 0.6) * wk)); }
+      if (W.fog > 0.01) skyU.uHorizon.value.lerp(tmpCol.setRGB(lerp(0.09, 0.62, day), lerp(0.1, 0.65, day), lerp(0.13, 0.68, day)), Math.min(1, W.fog * 0.8) * wk);
+      scene.fog.color.copy(skyU.uHorizon.value).multiplyScalar(1 - sp);
     }
     // Water ripples and drifting clouds.
     const t = performance.now() / 1000;
@@ -737,12 +744,16 @@ export function createEnvironment(THREE, scene, { coarse = false, quality = null
         const u = w.material.uniforms;
         u.uTime.value = t;
         u.uSunDir.value.copy(sunDir);
-        u.uSunColor.value.setRGB(lerp(0.05, 1, day), lerp(0.05, 0.95, day * (1 - dusk * 0.4)), lerp(0.08, 0.88, day * (1 - dusk * 0.6)));
+        // After dark the moon takes the sun's place on the water: a silver path.
+        const byMoon = env.night > 0.75 && sunDir.y < 0;
+        if (byMoon) u.uSunDir.value.set(-sunDir.x, Math.abs(sunDir.y) + 0.4, -sunDir.z).normalize();
+        if (byMoon) u.uSunColor.value.setRGB(0.34, 0.42, 0.56).multiplyScalar((env.night - 0.75) * 4 * (1 - W.cloud * 0.8 * wk));
+        else u.uSunColor.value.setRGB(lerp(0.05, 1, day), lerp(0.05, 0.95, day * (1 - dusk * 0.4)), lerp(0.08, 0.88, day * (1 - dusk * 0.6)));
         // From space the sea reflects black space, not the day's blue sky: it
         // reads as deep ocean, never a sky-blue haze round the world.
         u.uZenith.value.copy(skyU.uTop.value).lerp(SPACE_SEA_SKY, sp); u.uHorizon.value.copy(skyU.uHorizon.value).lerp(SPACE_SEA_SKY, sp);
-        u.uDeep.value.setRGB(lerp(0.005, 0.03, day), lerp(0.01, 0.17, day), lerp(0.03, 0.27, day));
-        u.uShallow.value.setRGB(lerp(0.01, 0.12, day), lerp(0.03, 0.58, day), lerp(0.05, 0.6, day));
+        u.uDeep.value.setRGB(lerp(0.008, 0.02, day), lerp(0.03, 0.2, day), lerp(0.075, 0.36, day));
+        u.uShallow.value.setRGB(lerp(0.02, 0.1, day), lerp(0.09, 0.58, day), lerp(0.13, 0.62, day));
         if (W.dark > 0.01) { const wd = 1 - W.dark * 0.5 * wk; u.uDeep.value.multiplyScalar(wd); u.uShallow.value.lerp(u.uDeep.value, W.dark * 0.5 * wk).multiplyScalar(wd); }
         continue;
       }

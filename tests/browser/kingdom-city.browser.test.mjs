@@ -54,7 +54,7 @@ async function openCity(t, { weather = null, userAgent, width = 375, height = 66
   const browser = await launch();
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); });
   const { page, errors } = await openPhonePage(browser, origin, { width, height, routeReplyFont, userAgent });
-  if (tier) await page.evaluate((x) => { try { localStorage.setItem('pg1_kingdom_quality', x); } catch (e) {} }, tier);
+  if (tier) await page.evaluate((x) => { try { localStorage.setItem('pg1_city_quality', x); } catch (e) {} }, tier);
   await page.locator('#kingdom-mini').waitFor({ state: 'visible', timeout: 20000 });
   await page.locator('#kingdom-mini').click();
   await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.renderer === 'webgl' && !!window.kingdomUi.scene() && Number(document.getElementById('kingdom-view').dataset.frames || 0) > 0, null, { timeout: 180000 });
