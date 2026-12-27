@@ -172,5 +172,14 @@ test('a tap while the view is rebuilt at another quality is not lost', { skip, t
     await done; return { gone, pressed, label, view: sandboxScene.view(), after: document.getElementById('sandbox-view').dataset.view };
   });
   assert.deepEqual(during, { gone: true, pressed: 'true', label: 'tour', view: 'tour', after: 'tour' });
+  // Something picked meanwhile: the last pick's card goes at once, the new one comes with the view.
+  await page.evaluate(() => sandboxScene.select('bus-1'));
+  await page.waitForFunction(() => /bus-1/.test(document.getElementById('sandbox-inspect').innerText));
+  const pick = await page.evaluate(async () => {
+    const done = sandboxScene.setQuality('low'); sandboxScene.select('rocket-1');
+    const card = document.getElementById('sandbox-inspect'); const old = !card.hidden && /bus-1/.test(card.innerText);
+    await done; return { old, now: card.innerText, view: sandboxScene.view() };
+  });
+  assert.equal(pick.old, false); assert.match(pick.now, /rocket-1/); assert.equal(pick.view, 'follow');
   assert.deepEqual(errors, []);
 });
