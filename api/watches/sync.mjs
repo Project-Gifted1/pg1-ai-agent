@@ -6,7 +6,7 @@
 // CRON_SECRET auth (lib/cronAuth.mjs), like the other crons.
 
 import { getSupabaseCreds } from '../../lib/supabase.mjs';
-import { checkCronAuth } from '../../lib/cronAuth.mjs';
+import { checkScheduleAuth } from '../../lib/scheduleAuth.mjs';
 import { refreshAutonomousSnapshot } from '../../lib/autonomous/state.mjs';
 import { resyncWatches } from '../../lib/watches/engine.mjs';
 
@@ -14,7 +14,7 @@ export const config = { maxDuration: 60 };
 
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  const auth = checkCronAuth(req);
+  const auth = await checkScheduleAuth(req);
   if (!auth.ok) return res.status(auth.status).json({ error: auth.status === 401 ? 'Unauthorized watch sync request' : auth.error });
   let creds;
   try {

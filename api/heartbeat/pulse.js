@@ -1,4 +1,4 @@
-import { checkCronAuth } from '../../lib/cronAuth.mjs';
+import { checkScheduleAuth } from '../../lib/scheduleAuth.mjs';
 import { sharedLedger, spendSummary, utcDay } from '../../lib/aiRouter.mjs';
 import { corePulse } from '../../lib/core/chat.mjs';
 
@@ -41,7 +41,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const auth = checkCronAuth(req);
+  const auth = await checkScheduleAuth(req);
   if (!auth.ok) {
     return res.status(auth.status).json({ error: auth.status === 401 ? 'Unauthorized pulse request' : auth.error });
   }
