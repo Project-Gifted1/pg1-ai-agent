@@ -1531,7 +1531,11 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       tipHalo.material.color.copy(beaconMat.color);
       tipHalo.material.opacity = mode === 'gold' ? 0.5 : mode === 'amber' ? 0.15 + 0.35 * pulse : mode === 'dim' ? 0.03 : 0.12;
       tmp.copy(sunDir);
-      sun.position.copy(tmp).multiplyScalar(900); if (sun.position.y < 70) sun.position.y = 70;
+      // A Dublin winter sun stays below 14 degrees: at its real height it hardly touches a
+      // street and every shadow runs for blocks. The light (not the sun in the sky) keeps
+      // to 20 degrees or more, so a December morning has lit streets and readable shadows.
+      sun.position.copy(tmp); const up = Math.max(tmp.y, 0.34 * light); const flat = Math.hypot(tmp.x, tmp.z) || 1; const out = Math.sqrt(1 - up * up) / flat;
+      sun.position.set(tmp.x * out, up, tmp.z * out).multiplyScalar(900); if (sun.position.y < 70) sun.position.y = 70;
       sun.target.position.set(0, 0, 0);
       const moon = night === null ? 1 - light : night;
       const lit = lamps === null ? Math.max(dusk, moon) : lamps;
@@ -1544,6 +1548,8 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       // Overcast and rain: softer, a little dimmer light (still day), never night.
       // At night: a real moonlit fill, so walls, streets and trees keep their shape in the dark.
       hemi.intensity = 0.1 + 0.2 * light + 0.35 * light * (1 - storm * 0.2) + (lookFlags.moon ? 0.45 * moon : 0);
+      // Under a low sun a camera opens up: more sky light while it is day and the sun is below about 25 degrees.
+      hemi.intensity += 0.9 * light * (1 - Math.min(1, Math.max(0, tmp.y) / 0.42)) * (scene.environment ? 0.35 : 1);
       moonFill.intensity = lookFlags.moon ? 0.6 * moon * (1 - storm * 0.35) : 0;
       moonFill.visible = moonFill.intensity > 0.001;
       gradU.uSunDir.value.copy(tmp);

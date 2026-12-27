@@ -460,13 +460,17 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
   }
 
   // Image-based light from the sky (Balanced and up), refreshed every few minutes.
-  let pmrem = null; let envRT = null; let envAt = -Infinity;
+  let pmrem = null; let envRT = null; let envAt = -Infinity; const envGrey = new THREE.Color();
   const refreshEnv = () => {
     // High and up (Medium's post is only the final pass: no sky render every few minutes there).
     if (!settings.post || settings.post.aa === 'msaa' || !world.sky || hdri) return;
     try {
       pmrem = pmrem || new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene(); const skyClone = world.sky.clone(); envScene.add(skyClone);
+      // White balance, as a camera's: under a low winter sun the streets, roofs and
+      // ground get almost only sky light, and a pure sky turns them all navy. The
+      // light keeps a hint of the sky's colour; what is seen in the sky is unchanged.
+      skyClone.material = world.sky.material.clone(); for (const [k, keep] of [['uTop', 0.3], ['uMid', 0.3], ['uHorizon', 0.6], ['uFog', 0.12]]) { const c = skyClone.material.uniforms[k].value; const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; c.lerp(envGrey.setRGB(l * 1.06, l, l * 0.93), 1 - keep); }
       const rt = pmrem.fromScene(envScene, 0.02, 0.1, 10000);
       if (envRT) envRT.dispose();
       envRT = rt; scene.environment = rt.texture; scene.environmentIntensity = 0.9;
