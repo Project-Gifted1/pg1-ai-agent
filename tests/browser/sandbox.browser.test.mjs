@@ -376,7 +376,7 @@ test('quality tiers at 380 px: each tier draws the universe, the picker shows an
   await page.evaluate((id) => openSandboxScreen(id), uni.id);
   await page.waitForFunction(() => /^Step 40 · /.test(document.getElementById('sandbox-tick').textContent), null, { timeout: 60000 });
   if (await page.locator('#sandbox-view').getAttribute('data-renderer') === 'webgl') {
-    assert.match(await page.locator('#sandbox-quality option[value="auto"]').innerText(), /^Auto \((Ultra|High|Medium|Low)\)$/);
+    assert.match(await page.locator('#sandbox-quality option[value="auto"]').innerText(), /^Auto \((Cinematic|Ultra|High|Medium|Low)\)$/);
     const markers = await page.locator('#sandbox-view').getAttribute('data-markers');
     await page.selectOption('#sandbox-quality', 'low');
     await page.waitForFunction(() => document.getElementById('sandbox-view').dataset.tier === 'low', null, { timeout: 60000 });

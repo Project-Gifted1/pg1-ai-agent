@@ -48,7 +48,7 @@ import { setModelDetail } from './models.js';
 import { buildSurface, surfaceKind } from './surface.js';
 import { createControls } from './controls.js';
 import { createEffects } from './effects.js';
-import { TIERS, TIER_SETTINGS, QUALITY_KEY, createGovernor, deviceSettings, createRenderScale, showcaseSettings, SHOWCASE } from './quality.js';
+import { TIERS, TIER_SETTINGS, QUALITY_KEY, createGovernor, createSlowWatch, deviceSettings, createRenderScale, showcaseSettings, SHOWCASE } from './quality.js';
 import { PHONE_MIN_SCALE } from '../kingdom/kingdom-look.js';
 import { createPost } from './post.js';
 import { loadTextures, addSurfaceDetail } from './materials.js';
@@ -1152,6 +1152,7 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
   try { post = await createPost(THREE, renderer, scene, camera, settings); } catch (e) { post = null; if (typeof console !== 'undefined') console.warn('[sandbox] post-processing unavailable:', e && e.message); }
   resize();
   // The governor steps the tier down when frames keep running slow.
+  const slowWatch = createSlowWatch();
   const governor = createGovernor({ tier, budgetMs: 1000 / targetFps, onChange: (t, info) => { if (onTierChange) onTierChange(t, info); } });
   let lastRender = 0;
   // Showcase (scripts/showcase-render.mjs): a scripted camera, one pose a
@@ -1405,6 +1406,8 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
     if (lastRender) {
       const ms = Math.min(1000, now - lastRender);
       if (renderScale && scaling()) renderScale.sample(ms);
+      // Far too slow: straight to Medium (or Low from there).
+      if (governor.auto && !recording && tier !== 'low' && slowWatch.sample(ms)) { governor.set(['high', 'ultra', 'cinematic'].includes(tier) ? 'medium' : 'low', { manual: false }); return; }
       // The tier steps down only once fewer pixels were not enough.
       if (!scaling() || renderScale.atMin) governor.sample(ms);
     }

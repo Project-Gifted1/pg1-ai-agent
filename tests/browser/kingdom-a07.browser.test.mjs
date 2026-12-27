@@ -49,7 +49,7 @@ async function openA07(t, { tier, weather, at = NIGHT }) {
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, screen: { width: 360, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark', userAgent: A07_UA });
   await routeReplyFont(context);
   await context.addInitScript(({ at, tier }) => {
-    try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_city_quality', tier); } catch (e) { /* private */ }
+    try { localStorage.setItem('pg1_theme', 'dark'); if (tier) localStorage.setItem('pg1_city_quality', tier); } catch (e) { /* private */ }
     try { Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 4, configurable: true }); } catch (e) { /* read-only */ }
     const real = Date.now.bind(Date); const off = at - real(); Date.now = () => real() + off;
   }, { at, tier });
@@ -170,3 +170,16 @@ for (const [name, at] of [['night', NIGHT], ['day', Date.UTC(2026, 10, 23, 12, 3
     assert.deepEqual(errors, []);
   });
 }
+
+test('Galaxy A07 profile, best first: far too slow, the city goes straight to the lean Medium, and opens on it next time', { skip, timeout: 900000 }, async (t) => {
+  const { page, errors } = await openA07(t, { tier: null, weather: { state: 'clear', source: 'open-meteo', cloud: 0.1 } });
+  // Software 3D is far under 14 fps, so the quick way down is taken.
+  await page.waitForFunction(() => ['phone', 'legacy'].includes(document.getElementById('kingdom-view').dataset.tier), null, { timeout: 240000 });
+  const kept = await page.evaluate(() => ({ settled: JSON.parse(localStorage.getItem('pg1_city_settled') || 'null'), hand: localStorage.getItem('pg1_city_quality') }));
+  assert.ok(kept.settled && ['phone', 'legacy'].includes(kept.settled.tier), JSON.stringify(kept));
+  assert.equal(kept.hand, null, 'not taken for a choice by hand');
+  await page.waitForFunction(() => window.kingdomUi.scene() && window.kingdomUi.scene().stats && window.kingdomUi.scene().stats().triangles > 0, null, { timeout: 120000 });
+  const st = await page.evaluate(() => window.kingdomUi.scene().stats());
+  assert.ok(st.triangles < 400000, `${st.triangles} triangles: the lean city`);
+  assert.deepEqual(errors, []);
+});

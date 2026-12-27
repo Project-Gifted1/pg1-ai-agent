@@ -8,6 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createSlowWatch } from '../public/sandbox/quality.js';
 import { chooseStart } from '../public/sandbox/sandbox-scene.js';
 
 const A07 = { coarse: true, memory: 4 };
@@ -28,3 +29,14 @@ test('the viewer\'s start: caller, then ?quality=, then a tier kept by hand, the
   assert.deepEqual(chooseStart({ ...A07, fell: true, cached: 'medium' }), { tier: 'medium', source: 'probe (kept)', probe: false, auto: true });
 });
 
+
+test('far too slow for four seconds: fires once; hitches, loading and good frames never do', () => {
+  const w = createSlowWatch();
+  const run = (ms, n) => { let hit = 0; for (let i = 0; i < n; i++) if (w.sample(ms)) hit++; return hit; };
+  assert.equal(run(1000, 3), 0, 'loading does not count');
+  assert.equal(run(33, 60), 0, '30 fps is fine');
+  assert.equal(run(900, 3), 0, 'a few hitches are not a slow device');
+  assert.equal(run(33, 1), 0); assert.equal(run(50, 400), 0, '20 fps is left to the gentler steps');
+  assert.equal(run(100, 39), 0); assert.equal(run(100, 1), 1, '10 fps held for four seconds'); assert.equal(run(100, 100), 0, 'once');
+  w.reset(); assert.equal(run(1500, 9), 1, 'a very slow device too');
+});

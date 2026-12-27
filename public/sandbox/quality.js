@@ -82,6 +82,26 @@ export function createGovernor({ tier = 'high', budgetMs = 1000 / 60, window = 1
   };
 }
 
+// Best first needs a quick way down: when every frame for a while is far over
+// budget (under about 14 fps for a 30 fps view), this fires once, and the
+// view goes straight to Medium instead of giving things up one by one. One
+// good frame starts the count again and the first seconds (shaders compiling,
+// textures loading) never count, so a hitch is not taken for a slow device.
+export function createSlowWatch({ budgetMs = 1000 / 30, factor = 2.2, frames = 6, holdMs = 4000, warmupMs = 4000 } = {}) {
+  let lived = 0; let n = 0; let sum = 0; let fired = false;
+  return {
+    sample(ms) {
+      if (fired || !(ms > 0)) return false;
+      lived += ms; if (lived < warmupMs) return false;
+      if (ms <= budgetMs * factor) { n = 0; sum = 0; return false; }
+      n++; sum += ms;
+      if (n >= frames && sum >= holdMs) { fired = true; return true; }
+      return false;
+    },
+    reset() { lived = 0; n = 0; sum = 0; fired = false; }
+  };
+}
+
 // What a tier turns on, fitted to the device: on a phone (coarse pointer)
 // the shadow map is at most PHONE_SHADOW_MAP (4096) and the foliage scales
 // with what the device has (fewer cores or less memory, fewer tufts).

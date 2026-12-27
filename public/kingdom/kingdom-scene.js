@@ -28,7 +28,7 @@
 // prefers-reduced-motion, or no WebGL: a still 2D map of the kingdom with
 // today's count by each gadget; the text feed beside it carries the events.
 
-import { TIER_SETTINGS, pickTier, createGovernor, createRenderScale, QUALITY_KEY, SHOWCASE, SHOWCASE_SETTINGS } from '../sandbox/quality.js';
+import { TIER_SETTINGS, pickTier, createGovernor, createRenderScale, QUALITY_KEY, SHOWCASE, SHOWCASE_SETTINGS, createSlowWatch } from '../sandbox/quality.js';
 import { createPost } from '../sandbox/post.js';
 import { createControls } from '../sandbox/controls.js';
 import { createWaterMaterial } from '../sandbox/water.js';
@@ -322,7 +322,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
   // A rebuild the probe or the governor asked for stays automatic.
   let fell = false; try { fell = !!(probeStore && probeStore.getItem(KINGDOM_TRYING_KEY)); } catch (e) { fell = false; }
   const begin = rebuiltAuto && forcedTier
-    ? { tier: forcedTier, source: 'auto', probe: !(probeStore && readProbeCache(probeStore, KINGDOM_PROBE_KEY)), held: false }
+    ? { tier: forcedTier, source: 'auto', probe: !(probeStore && (readProbeCache(probeStore, KINGDOM_PROBE_KEY) || readProbeCache(probeStore, KINGDOM_SETTLED_KEY, Date.now(), KINGDOM_TIERS))), held: false }
     : chooseKingdomStart({ forced: forcedTier, search: location.search, saved, cached: probeStore ? readProbeCache(probeStore, KINGDOM_PROBE_KEY) : null, settled: probeStore ? readProbeCache(probeStore, KINGDOM_SETTLED_KEY, Date.now(), KINGDOM_TIERS) : null, fell, profile, coarse, memory });
   // Showcase: asked for by name, never on a phone; it holds its tier.
   const offline = showcase ? kingdomShowcaseSettings({ coarse }) : null;
@@ -562,9 +562,10 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // Auto never picks a tier that cannot hold 30 fps at scale 1.0 (on a phone, never Cinematic).
     if (!manual && !autoAllowed(next, { coarse })) return;
     // Into or out of Legacy: the city is rebuilt (density, textures, far plane).
-    if ((next === 'legacy' || tier === 'legacy') && onRebuild) {
+    // To Medium on a phone too: its lean city, not Cinematic's scenery drawn plainer.
+    if ((next === 'legacy' || tier === 'legacy' || (coarse && next === 'phone')) && onRebuild) {
       if (manual) { try { localStorage.setItem(KINGDOM_QUALITY_KEY, next); } catch (e) { /* not remembered */ } }
-      onRebuild(next, { manual, auto: probe });
+      onRebuild(next, { manual, auto: probe || !manual });
       return;
     }
     tier = next; settings = kingdomSettings(tier, { coarse, memory }); withFx();
@@ -586,6 +587,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     if (probeStore && !forced && next !== tier) writeProbeCache(probeStore, KINGDOM_SETTLED_KEY, next);
     applyTier(next);
   } });
+  const slowWatch = createSlowWatch();
   // A tier chosen by the caller (a test, a recording) holds.
   // A tier chosen by hand (remembered on this device) holds too.
   if (forced) governor.setAuto(false);
@@ -667,7 +669,9 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
       const ms = now - last;
       // Slow frames on a phone: effects go first (the ladder), then the render
       // scale (never below 0.8), and only then a lower tier (the governor).
-      if (ladder && !ladder.atScale) ladder.sample(ms);
+      // Far too slow: straight to Medium, not effect by effect.
+      if (!forced && !offline && governor.auto !== false && (tier === 'cinematic' || tier === 'balanced') && slowWatch.sample(ms)) governor.set('medium', { manual: false });
+      else if (ladder && !ladder.atScale) ladder.sample(ms);
       else if (renderScale) { renderScale.sample(ms); if (ladder && renderScale.scale >= 1) ladder.release(); }
       if (!ladder || (ladder.atScale && (!renderScale || renderScale.atMin))) governor.sample(ms, budget);
     }
