@@ -152,10 +152,13 @@ test('addJwksLink keeps a Link value already set and never repeats itself', () =
 
 // --- 2. /.well-known/jwks.json --------------------------------------------------------
 
-test('/.well-known/jwks.json is the same handler as /.well-known/pg1-signing-key: same content, content type and cache', () => {
+test('/.well-known/jwks.json is the same handler as /.well-known/pg1-signing-key: same content, content type and cache', async () => {
   const rewrites = JSON.parse(read('vercel.json')).rewrites;
   const dest = (src) => (rewrites.find((r) => r.source === src) || {}).destination;
-  assert.equal(dest('/.well-known/jwks.json'), '/api/signing-key');
+  // Both reach the grouped function, which answers them with api/signing-key.mjs.
+  assert.equal(dest('/.well-known/jwks.json'), '/server/vercel-entry.mjs');
+  const { routeOf, ROUTES } = await import('../server/vercel-entry.mjs');
+  for (const u of ['/.well-known/jwks.json', '/.well-known/pg1-signing-key']) assert.equal((await ROUTES[routeOf(u)]()).default, signingKeyHandler, u);
   assert.equal(dest('/.well-known/jwks.json'), dest('/.well-known/pg1-signing-key'));
   const r = makeRes();
   signingKeyHandler({ method: 'GET', headers: {} }, r);
