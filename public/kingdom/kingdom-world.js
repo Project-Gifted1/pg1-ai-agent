@@ -1430,7 +1430,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       if (!free(x, z, w / 2, d / 2)) return;
       const o = { x, z, hw: w / 2, hd: d / 2 }; put(o); units.push({ x, z, w, d, h, style, seed: Math.floor(br() * 997) }); obstacles.push({ ...o, top: h });
     };
-    const reach = legacy ? 540 : phone && settings.leanCity ? 860 : phone ? 1250 : 2200; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
+    const reach = legacy ? 380 : phone && settings.leanCity ? 860 : phone ? 1250 : 2200; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
     for (let i = -N; i < N; i++) for (let j = -N; j <= N; j++) {
       const cx = (i + 0.5) * GRID; const cz = (j + 0.5) * GRID - 40; const far = Math.hypot(cx, cz); if (far > reach || greens.some((g) => g.i === i && g.j === j)) continue;
       const coarse = far > (phone ? 620 : 1100); const homes = far > 420 || br() < 0.45; const L = GRID / 2 - edge;
