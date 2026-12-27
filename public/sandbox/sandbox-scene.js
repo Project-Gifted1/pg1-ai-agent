@@ -1838,7 +1838,7 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
   if (!inner) return create2d(container, { onSelect });
   const call = (name, ...a) => (inner && inner[name] ? inner[name](...a) : undefined);
   // A tap while the view is being rebuilt at another tier is kept, and done when it is back.
-  const act = (name, ...a) => { if (inner || destroyed) return call(name, ...a); later.push([name, a]); if (name === 'setView') wanted = a[0]; else if (name === 'select' && a[0]) wanted = 'follow'; return undefined; };
+  const act = (name, ...a) => { if (inner || destroyed) return call(name, ...a); later.push([name, a]); if (name === 'setView') wanted = a[0]; else if (name === 'select' && a[0]) wanted = 'follow'; if (wanted) container.dataset.view = wanted; return undefined; };
   return {
     renderer: 'webgl',
     update(next, o = {}) { lastWorld = next; lastDuration = o.duration || lastDuration; call('update', next, o); },

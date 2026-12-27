@@ -168,8 +168,9 @@ test('a tap while the view is rebuilt at another quality is not lost', { skip, t
     const done = sandboxScene.setQuality('medium');           // the rebuild starts
     const gone = !sandboxScene.inner; setSandboxView('tour');  // and Tour is tapped meanwhile
     const pressed = document.querySelector('.sandbox-views [data-view="tour"]').getAttribute('aria-pressed');
-    await done; return { gone, pressed, view: sandboxScene.view() };
+    const label = document.getElementById('sandbox-view').dataset.view;
+    await done; return { gone, pressed, label, view: sandboxScene.view(), after: document.getElementById('sandbox-view').dataset.view };
   });
-  assert.deepEqual(during, { gone: true, pressed: 'true', view: 'tour' });
+  assert.deepEqual(during, { gone: true, pressed: 'true', label: 'tour', view: 'tour', after: 'tour' });
   assert.deepEqual(errors, []);
 });

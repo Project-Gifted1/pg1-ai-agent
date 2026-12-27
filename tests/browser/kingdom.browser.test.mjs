@@ -244,6 +244,10 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   t.diagnostic(`live arrival: ${msFrame.toFixed(0)} ms per frame, waiting up to ${(liveWait / 1000).toFixed(0)} s`);
   const before = Number((await view(page)).attackers);
   const h = fixtureCallerHashes();
+  // Repeats are one wave only within the same clock minute (lib/defenseFeed.mjs
+  // WAVE_BUCKET_MS): start early in one, so a slow machine's waits between the
+  // first and the second probe do not straddle two minutes.
+  { const into = Date.now() % 60000; if (into > 8000) await page.waitForTimeout(60000 - into + 200); }
   const t0 = Date.now();
   control.addTelemetry({ event_type: 'tool_call', endpoint: '/api/mcp', status: 'unknown_tool', caller_hash: h.c, country_code: 'JP' });
   await page.waitForFunction(() => window.kingdomUi.status().live.length > 0, null, { timeout: liveWait, polling: 200 });
