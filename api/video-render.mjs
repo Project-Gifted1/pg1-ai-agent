@@ -35,10 +35,10 @@ import {
   VIDEO_RENDER_MAX_DURATION_S, VIDEO_RENDER_TOKEN_HEADER
 } from '../lib/videoJobs.mjs';
 
-// 800 s: the most Vercel Pro allows with Fluid compute. Must be a literal
+// 300 s: the most Vercel's free plan allows. Must be a literal
 // for Vercel's static analysis; a test holds it equal to
 // VIDEO_RENDER_MAX_DURATION_S.
-export const config = { maxDuration: 800 };
+export const config = { maxDuration: 300 };
 
 // Node's built-in fetch stops waiting for response headers after 300 s,
 // and a synchronous render can take longer, so the render's requests go

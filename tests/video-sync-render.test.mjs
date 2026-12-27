@@ -461,11 +461,11 @@ test('a render that outlives maxDuration plus the margin is marked failed ("rend
   assert.equal(googlePosts(calls).length, 0);
 });
 
-test('the render\'s config: maxDuration 800 s (Vercel Pro with Fluid compute) and the same number in the timeout; the route is not under the open CORS rule', () => {
+test('the render\'s config: maxDuration 300 s (the most the free plan allows) and the same number in the timeout; the route is not under the open CORS rule', () => {
   assert.equal(renderConfig.maxDuration, VIDEO_RENDER_MAX_DURATION_S);
-  assert.equal(VIDEO_RENDER_MAX_DURATION_S, 800);
+  assert.equal(VIDEO_RENDER_MAX_DURATION_S, 300);
   const src = readFileSync(new URL('../api/video-render.mjs', import.meta.url), 'utf8');
-  assert.match(src, /export const config = \{ maxDuration: 800 \};/, 'a literal, for Vercel\'s static analysis');
+  assert.match(src, /export const config = \{ maxDuration: 300 \};/, 'a literal, for Vercel\'s static analysis');
   const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
   const open = vercel.headers.find((h) => h.source.startsWith('/api/:path('));
   assert.match(open.source, /video-render\$/, 'no Access-Control-Allow-Origin: * on the render');

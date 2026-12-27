@@ -10,7 +10,7 @@
 // /lab status (lib/lab/chat.mjs syncActiveLabExperiments). CRON_SECRET auth (lib/cronAuth.mjs), like the other crons.
 
 import { getSupabaseCreds } from '../../lib/supabase.mjs';
-import { checkCronAuth } from '../../lib/cronAuth.mjs';
+import { checkScheduleAuth } from '../../lib/scheduleAuth.mjs';
 import { monitorFlags } from '../../lib/flags.mjs';
 import { monitorErrorRates } from '../../lib/statusMetrics.mjs';
 import { notifyOperator } from '../../lib/notify.mjs';
@@ -23,7 +23,7 @@ export const config = { maxDuration: 30 };
 
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  const auth = checkCronAuth(req);
+  const auth = await checkScheduleAuth(req);
   if (!auth.ok) return res.status(auth.status).json({ error: auth.status === 401 ? 'Unauthorized monitor request' : auth.error });
   let creds;
   try {

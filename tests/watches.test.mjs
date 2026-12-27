@@ -623,7 +623,9 @@ test('page: push opt-in switch, service worker, report inbox and the thread key 
   assert.match(sw, /addEventListener\('notificationclick'/);
   assert.doesNotMatch(sw, /addEventListener\('fetch'/, 'the worker never intercepts requests');
   const vercel = JSON.parse(readFileSync(`${ROOT}vercel.json`, 'utf8'));
-  assert.ok(vercel.crons.some((c) => c.path === '/api/watches/sync' && c.schedule === '*/5 * * * *'));
+  // Every 5 minutes by the database's scheduler; Vercel's free plan keeps a daily one.
+  assert.ok(vercel.crons.some((c) => c.path === '/api/watches/sync'));
+  assert.match(readFileSync(new URL('../supabase/migrations/20261227100000_pg1_job_schedule.sql', import.meta.url), 'utf8'), /cron\.schedule\('pg1-watches', '\*\/5 \* \* \* \*'/);
 });
 
 test('lab.yml notify job: always runs last, only the dispatch secret, no write permission, no checkout', () => {

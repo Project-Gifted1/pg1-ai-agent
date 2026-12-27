@@ -142,7 +142,7 @@ test('every cron path in vercel.json is gated by checkCronAuth', () => {
     const base = join(ROOT, p.slice(1));
     const file = ['.js', '.mjs'].map((ext) => base + ext).find((f) => existsSync(f));
     assert.ok(file, `${p} has a handler file`);
-    assert.match(readFileSync(file, 'utf8'), /checkCronAuth\(req\)/, `${p} calls checkCronAuth`);
+    assert.match(readFileSync(file, 'utf8'), /check(?:Cron|Schedule)Auth\(req\)/, `${p} checks the job's key`);
   }
 });
 
