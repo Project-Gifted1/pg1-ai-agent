@@ -136,7 +136,7 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
   const pal = CROWN_PALETTE.map((c) => `vec3(${c.map((v) => v.toFixed(3)).join(', ')})`).join(', ');
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = 'attribute float aSeed;\nattribute float aStyle;\nattribute float aCrown;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+    sh.vertexShader = 'attribute float aSeed;\nattribute float aStyle;\nattribute float aCrown;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying vec2 vCtr;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
       vec4 wp4 = vec4(transformed, 1.0);
       vec3 n0 = objectNormal;
       mat4 pgM = modelMatrix;
@@ -147,11 +147,11 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       #endif
       wp4 = modelMatrix * wp4;
       // The geometry runs from 0 to 1 up its height: the base and the top in world metres.
-      vBase = pgM[3].y; vTop = pgM[3].y + pgM[1].y;
+      vCtr = pgM[3].xz; vBase = pgM[3].y; vTop = pgM[3].y + pgM[1].y;
       vWPos = wp4.xyz; vSeed = aSeed; vStyle = aStyle; vCrown = aCrown;
       vWNorm = normalize(mat3(modelMatrix) * n0);`);
     sh.fragmentShader = (detail ? '#define PG1_DETAIL\nuniform sampler2D tDetail;\n' : '') + (interior ? '#define PG1_INTERIOR\n' : '')
-      + 'uniform float uNight;\nuniform float uDark;\nuniform float uTime;\nuniform float uOffice;\nuniform float uHome;\nuniform float uShops;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;\nuniform vec3 uGround;\nuniform float uReflBoost;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n'
+      + 'uniform float uNight;\nuniform float uDark;\nuniform float uTime;\nuniform float uOffice;\nuniform float uHome;\nuniform float uShops;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;\nuniform vec3 uGround;\nuniform float uReflBoost;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying vec2 vCtr;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n'
       + HASH_GLSL + '\n'
       + 'float box(vec2 f, vec2 lo, vec2 hi, vec2 aa){ vec2 a = smoothstep(lo - aa, lo + aa, f) * (1.0 - smoothstep(hi - aa, hi + aa, f)); return a.x * a.y; }\n'
       + 'float pgLine(float d, float w, float aw){ return 1.0 - smoothstep(w - aw, w + aw, d); }\n'
@@ -172,11 +172,16 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       bool wall = abs(vWNorm.y) < 0.5;
       bool roof = vWNorm.y > 0.5;
       // Along the wall: the horizontal direction across its normal (any wall angle), as the reel measures it.
-      float along = vWPos.z * vWNorm.x - vWPos.x * vWNorm.z;
+      // On a round or tapered tower the normal turns across the wall: each facet
+      // is measured from the tower's own axis, or its windows shrink to static.
+      vec3 gN = cross(dFdx(vWPos), dFdy(vWPos)); if (dot(gN, vWNorm) < 0.0) gN = -gN;
+      bool curved = wall && dot(fwidth(vWNorm), vec3(1.0)) > 1e-4;
+      vec2 aN = curved ? normalize(gN.xz + vec2(1e-6, 0.0)) : vWNorm.xz; vec2 aP = curved ? vWPos.xz - vCtr : vWPos.xz;
+      float along = aP.y * aN.x - aP.x * aN.y;
       float cw = PG_CELL[si];
       vec2 lo = vec2(PG_ULO[si], PG_VLO[si]); vec2 hi = vec2(PG_UHI[si], PG_VHI[si]);
       vec2 cell = vec2(along / cw, vWPos.y / ${STOREY.toFixed(1)});
-      vec2 f = fract(cell); vec2 id = floor(cell);
+      vec2 f = fract(cell); vec2 id = floor(cell); if (curved) id.x += 37.0 * floor(atan(aN.y, aN.x) * 7.6394373 + 0.5);
       vec2 aa = fwidth(cell) * 0.75;
       float tiny = smoothstep(0.25, 0.6, max(aa.x, aa.y));
       // Metres per pixel: thin lines (frames, sills, bands) fade where they get under a pixel.
@@ -528,6 +533,7 @@ float pgStreets(vec2 q, float aw){
 // asphalt with its grain and patches, and mown grass in clumps and blades.
 const SURFACE_GLSL = `
 uniform sampler2D tNoise;
+uniform float uReach;
 float pgV(vec2 p){ vec2 i = floor(p); vec2 f = p - i; f = f * f * (3.0 - 2.0 * f); return texture2D(tNoise, (i + f + 0.5) / 256.0).r; }`;
 // The noise those use: one small random tile read once a sample (a phone's
 // GPU reads a texture far faster than it hashes), averaged far away by its mipmaps.
@@ -558,14 +564,36 @@ const BLOCKS_GLSL = `{
   float k = mod(h.x * 3.0 + h.y * 5.0 + h.x * h.y, 7.0);
   vec3 plot = mix(vec3(0.27, 0.235, 0.195), vec3(0.2, 0.19, 0.175), h3(h.x, h.y, 21.0));
   vec3 lawn = vec3(0.05, 0.105, 0.028) * (0.8 + 0.45 * pgV(q / 9.0));
-  vec2 m = f - 80.0; float path = min(min(abs(m.x), abs(m.y)), abs(length(m) - 17.0));
-  vec3 court = mix(lawn, vec3(0.42, 0.36, 0.27), 1.0 - smoothstep(1.5 - aw, 1.5 + aw, path));
+  // Four garden plans, turned and mirrored from block to block: winding walks,
+  // a paved round with four walks, a walk round a pond, and a diagonal walk
+  // with a small square; planting beds along them.
+  vec2 m = f - 80.0; float gp = floor(h3(h.x, h.y, 33.0) * 4.0); if (length(q) < 420.0) gp = mod(h.x + h.y * 2.0, 3.0) * 1.5; if (gp > 1.4 && gp < 1.6) gp = 1.0; if (h3(h.x, h.y, 35.0) < 0.5) m = m.yx; if (h3(h.x, h.y, 37.0) < 0.5) m.x = -m.x;
+  float r0 = length(m); float path; float stone = 9.0; float pond = 9.0;
+  if (gp < 1.0) path = min(abs(m.y - 24.0 * sin(m.x / 21.0)) * 0.72, abs(m.x + 9.0 - 16.0 * sin(m.y / 26.0)) * 0.85);
+  else if (gp < 2.0) { path = min(abs(m.x - 6.0), abs(m.y + 4.0)); stone = length(m - vec2(6.0, -4.0)) - 11.0; }
+  else if (gp < 3.0) { vec2 w = (m - vec2(4.0, 3.0)) / vec2(1.45, 1.0); float wob = length(w) + 2.4 * sin(atan(w.y, w.x) * 3.0 + h.x); pond = wob - 17.0; path = min(abs(wob - 23.0), max(abs(m.x - 4.0), 23.0 - abs(m.y))); }
+  else { path = abs(m.x * 0.8 + m.y * 0.6); stone = max(abs(m.x * 0.8 + m.y * 0.6), abs(m.y * 0.8 - m.x * 0.6)) - 10.0; }
+  float bed = smoothstep(0.56, 0.66, pgV(q / 7.0 + 3.0)) * smoothstep(2.4, 3.4, path) * (1.0 - smoothstep(9.0, 13.0, path));
+  vec3 court = mix(lawn, mix(vec3(0.022, 0.06, 0.014), vec3(0.16, 0.05, 0.06), step(0.72, pgV(q / 1.3)) * 0.6), bed);
+  court = mix(court, vec3(0.3, 0.25, 0.18), 1.0 - smoothstep(1.3 - aw, 1.3 + aw, path));
+  court = mix(court, vec3(0.33, 0.3, 0.25), 1.0 - smoothstep(-aw, aw, stone));
+  court = mix(court, vec3(0.025, 0.05, 0.06), 1.0 - smoothstep(-aw, aw, pond));
   if (k == 1.0 || k == 5.0) { vec2 t = abs(fract(q / 9.0) - 0.5); court = mix(vec3(0.4, 0.27, 0.2), vec3(0.5, 0.46, 0.4), smoothstep(0.42 - aw / 9.0, 0.42 + aw / 9.0, max(t.x, t.y))); }
   if (k == 3.0) { float row = mod(f.y, 17.0); float bay = abs(fract(f.x / 2.7) - 0.5) * 2.7; float line = (1.0 - smoothstep(0.08, 0.08 + aw, 1.35 - bay)) * step(row, 10.0) * (1.0 - smoothstep(0.3, 1.2, aw));
     court = mix(vec3(0.06, 0.062, 0.066), vec3(0.6), line); }
   float inner = k == 1.0 || k == 5.0 || k == 3.0 ? 33.0 : 15.5; vec3 g = mix(plot, court, smoothstep(inner - aw, inner + aw, d));
   g = mix(vec3(0.5, 0.465, 0.405), g, smoothstep(12.0 - aw, 12.0 + aw, d));
   g = mix(vec3(0.62, 0.61, 0.58), g, smoothstep(8.5 - aw, 8.5 + aw, d));
+  // Past the modelled blocks the same terraces go on as roofs drawn on the
+  // ground, so the city never ends in an empty grid.
+  float out1 = smoothstep(uReach - 60.0, uReach + 60.0, length(c * 160.0 + vec2(80.0, 40.0)));
+  if (out1 > 0.0) {
+    float al = (e.x < e.y ? q.y : q.x) / 17.0; float un = floor(al) + 4096.0; float rk = h3(un, h.x * 3.0 + h.y, 41.0);
+    vec3 roofc = rk < 0.34 ? vec3(0.09, 0.095, 0.11) : rk < 0.62 ? vec3(0.23, 0.135, 0.09) : rk < 0.74 ? vec3(0.12, 0.2, 0.16) : vec3(0.26, 0.235, 0.2);
+    float ga = smoothstep(0.03, 0.03 + aw / 17.0, 0.5 - abs(fract(al) - 0.5));
+    g = mix(g, roofc * (0.55 + 0.45 * ga), out1 * smoothstep(13.0 - aw, 13.0 + aw, d) * (1.0 - smoothstep(30.0 - aw, 30.0 + aw, d)));
+    g = mix(g, g * 0.6, out1 * (1.0 - smoothstep(12.0 - aw, 12.0 + aw, d)));
+  }
   diffuseColor.rgb = mix(diffuseColor.rgb, g, city);
 }`;
 export function streetLit(m, uniforms, { suburbs = false, surface = 'paving' } = {}) {
@@ -583,7 +611,7 @@ export function streetLit(m, uniforms, { suburbs = false, surface = 'paving' } =
       if (uDark > 0.01) {
         vec2 q = vPgG.xz; float aw = max(max(fwidth(q.x), fwidth(q.y)), 0.01);
         float s = pgStreets(q, aw);
-        totalEmissiveRadiance += diffuseColor.rgb * (vec3(1.0, 0.62, 0.3) * s * ${suburbs ? '(1.5 - 0.9 * smoothstep(500.0, 1300.0, length(q)))' : '1.5'} + vec3(0.05, 0.055, 0.075)) * uDark;
+        totalEmissiveRadiance += diffuseColor.rgb * (vec3(1.0, 0.62, 0.3) * s * ${suburbs ? '(2.1 - 1.2 * smoothstep(500.0, 1300.0, length(q)))' : surface === 'asphalt' ? '6.0' : '2.1'} + vec3(0.05, 0.055, 0.075)${surface === 'asphalt' ? ' * 3.0' : ''}) * uDark;
         ${suburbs ? `float far = smoothstep(700.0, 1500.0, length(q));
         if (far > 0.0) {
           // Side streets every 80 m, thinner, and house lights in lit districts.
@@ -646,14 +674,20 @@ export function riverLights(THREE, uniforms) {
         // The banks themselves, upside down: the quay wall, then each building up to its height.
         float up = run * R.y / max(length(R.xz), 0.05); float w = floor(x / 24.0) + 32768.0; float hb = h3(w, side + 3.0, 21.0);
         float top = 15.0 + 12.0 * hb + 45.0 * step(0.86, hb); float soft = 1.5 + run * 0.05;
+        // A light is mirrored only where the ray meets it: long columns seen low
+        // along the river, short ones by the bank seen from above.
+        lamp *= 1.0 - 0.8 * smoothstep(9.0, 26.0 + run * 0.1, up); bld *= 1.0 - 0.85 * smoothstep(top * 0.8, top * 1.5 + run * 0.1, up);
         vec3 wall = mix(mix(vec3(0.42, 0.36, 0.28), vec3(0.34, 0.17, 0.12), step(0.35, hb)), vec3(0.17, 0.22, 0.28), step(0.7, hb));
         wall *= 0.8 + 0.2 * step(0.5, fract(up / 3.6)) ;
         wall = mix(vec3(0.3, 0.29, 0.27), wall, smoothstep(3.0, 5.0, up)) * (0.03 + 0.8 * uLight);
         col = mix(col, wall, (1.0 - smoothstep(top - soft, top + soft, up)) * 0.85 * smoothstep(60.0, 18.0, aw));
         // The water's own colour under the reflections.
-        vec3 body = mix(vec3(0.004, 0.009, 0.018), vec3(0.03, 0.075, 0.08), uLight);
+        // Seen from above, a river: slow currents drawn along it, darker in the
+        // channel, browner in the shallows by the quays; never one flat blue.
+        float flow = nz(vec2(p.x / 46.0 - uTime * 0.03, p.y / 13.0)) + 0.6 * nz(vec2(p.x / 19.0 - uTime * 0.06, p.y / 6.0)); float bankD = ${RIVER.half.toFixed(1)} - abs(p.y - ${RIVER.z.toFixed(1)});
+        vec3 body = mix(vec3(0.004, 0.009, 0.018), mix(vec3(0.05, 0.052, 0.034), vec3(0.018, 0.042, 0.044), smoothstep(0.0, 26.0, bankD)) * (1.0 + 0.7 * flow), uLight);
         col = mix(body, col, clamp(fres * 1.15 + 0.06, 0.0, 1.0));
-        col += (vec3(1.0, 0.66, 0.34) * lamp * 0.85 + bc * bld * 0.42) * glint * uDark;
+        col += (vec3(1.0, 0.66, 0.34) * lamp * 0.7 + bc * bld * 0.34) * glint * uDark;
         // Rings where drops land, close to the eye.
         if (uRain > 0.05) { vec2 rc = p / 1.6; vec2 ri = floor(rc) + 40000.0; float ph = fract(uTime * 1.3 + h3(ri.x, ri.y, 3.0)); float rr = length(fract(rc) - 0.5); col += (uHor * 0.5 + 0.02) * uRain * (1.0 - smoothstep(0.0, 0.05, abs(rr - ph * 0.42))) * (1.0 - ph) * exp(-dist / 160.0); }
         gl_FragColor = vec4(col, 1.0);
@@ -724,7 +758,8 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   // nothing like the river's blue, so streets never read as flooded.
   const groundMat = mats.concrete.clone();
   groundMat.color.set(0x87827a);
-  const groundU = { tNoise: { value: noiseTile(THREE) }, uDark: { value: 0 }, uSnow: leafWind.uSnow };
+  const BLOCK_REACH = legacy ? 380 : settings.leanCity ? 680 : settings.coarse ? 1300 : 2200;
+  const groundU = { tNoise: { value: noiseTile(THREE) }, uReach: { value: BLOCK_REACH }, uDark: { value: 0 }, uSnow: leafWind.uSnow };
   streetLit(groundMat, groundU, { suburbs: true });
   streetLit(mats.asphalt, groundU, { surface: 'asphalt' }); streetLit(mats.sidewalk, groundU);
   streetLit(mats.verge, groundU, { surface: 'grass' }); streetLit(mats.grass, groundU, { surface: 'grass' });
@@ -1097,9 +1132,9 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
 float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f); vec4 n = vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec3(1.0, 57.0, 113.0));
   vec4 a = fract(sin(n) * 43758.5453); vec4 b = fract(sin(n + 113.0) * 43758.5453); vec4 c = mix(a, b, f.z); vec2 d = mix(c.xz, c.yw, f.x); return mix(d.x, d.y, f.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-      { float aw = fwidth(vPgL.x) + fwidth(vPgL.y); float near = 1.0 - smoothstep(0.12, 0.5, aw); float n = pgL(vPgL * 3.2) * 0.6 + pgL(vPgL * 8.0) * 0.4;
+      { float aw = fwidth(vPgL.x) + fwidth(vPgL.y); float near = 1.0 - smoothstep(0.35, 1.4, aw); float n = pgL(vPgL * 2.4) * 0.65 + mix(0.5, pgL(vPgL * 8.0), 1.0 - smoothstep(0.12, 0.4, aw)) * 0.35;
         float rim = abs(dot(normalize(vNormal), normalize(vViewPosition))); ${phone || settings.coarse ? '' : 'if (near > 0.3 && n > 0.35 + rim * 1.4) discard;'}
-        diffuseColor.rgb *= mix(1.0, 0.45 + 1.15 * n, near) * (0.8 + 0.12 * clamp(vPgL.y, -2.0, 2.0)) * vec3(1.15, 1.25, 0.95);
+        diffuseColor.rgb *= mix(1.0, 0.45 + 1.15 * n, near) * (0.78 + 0.2 * clamp(vPgL.y, -2.0, 2.0)) * vec3(1.15, 1.25, 0.95);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), uSnow * smoothstep(0.1, 1.4, vPgL.y + n)); }`);
     sh.vertexShader = 'uniform float uTime;\nuniform float uWind;\nvarying vec3 vPgL;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       vPgL = position;
@@ -1119,7 +1154,9 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
     if (legacy) return new THREE.IcosahedronGeometry(2.2, 0);
     if (!richTrees) { // One rounded, uneven crown (80 triangles), smooth-shaded.
       const g = new THREE.IcosahedronGeometry(2.2, 1); const p = g.attributes.position; const n = new Float32Array(p.count * 3);
-      for (let i = 0; i < p.count; i++) { const x = p.getX(i) / 2.2; const y = p.getY(i) / 2.2; const z = p.getZ(i) / 2.2; const k = 1 + 0.13 * Math.sin(x * 4.1 + 1) * Math.cos(z * 3.7) + 0.1 * Math.sin(y * 5.3 + z * 2); p.setXYZ(i, x * 2.2 * k, y * 2.2 * k, z * 2.2 * k); n.set([x, y, z], i * 3); }
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i) / 2.2; const y = p.getY(i) / 2.2; const z = p.getZ(i) / 2.2; // Six boughs push the crown out, with hollows between: a canopy, never a ball.
+        let bough = 0; for (const [bx, by, bz] of [[0.2, 0.97, 0.1], [0.92, 0.2, 0.33], [-0.55, 0.35, 0.76], [-0.8, 0.1, -0.6], [0.35, 0.3, -0.89], [0.1, -0.35, 0.93]]) bough = Math.max(bough, x * bx + y * by + z * bz);
+        const k = 0.5 + 0.62 * bough * bough + 0.08 * Math.sin(x * 9.1 + y * 7.3 + 1) * Math.cos(z * 8.7); p.setXYZ(i, x * 2.35 * k, y * (y < 0 ? 1.7 : 2.6) * k, z * 2.35 * k); n.set([x, y * 0.9 + 0.1, z], i * 3); }
       g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); return g;
     }
     const lumps = [[0, 0.2, 0, 1.9], [-0.95, -0.35, 0.45, 1.45], [0.9, -0.25, -0.4, 1.5], [0.15, -0.4, 0.95, 1.3]].map(([x, y, z, r]) => { const g = new THREE.IcosahedronGeometry(r, 1); g.translate(x, y, z); return g.toNonIndexed(); });
@@ -1130,7 +1167,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   const crowns = named(new THREE.InstancedMesh(crownGeo, mats.leaf, treeSpots.length), 'tree-crowns');
   { const tc = rng(29); const shade = new THREE.Color();
     treeSpots.forEach(([x, z], i) => { const s = 0.82 + tc() * 0.4; set(trunks, i, x, 1.5 * s, z, 1, s, 1, 0); set(crowns, i, x, 4.4 * s, z, s, s * (1.05 + tc() * 0.2), s, i);
-      if (richTrees) crowns.setColorAt(i, shade.setRGB(0.78 + tc() * 0.4, 0.85 + tc() * 0.3, 0.7 + tc() * 0.35)); }); }
+      if (!legacy) crowns.setColorAt(i, shade.setRGB(0.78 + tc() * 0.4, 0.85 + tc() * 0.3, 0.7 + tc() * 0.35)); }); }
   crowns.castShadow = !!settings.shadows; root.add(trunks); root.add(crowns);
 
   // --- the PG1 Tower ---
@@ -1203,6 +1240,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
     keep.add(emblemGlow);
     hologram = buildHologram(THREE, brand, { height: 24 });
     hologram.mesh.position.y = PODIUM_H + SPIRE_H + 40;
+    hologram.mesh.visible = false; // shown only while an event pulses it: at rest it read as a second shield
     keep.add(hologram.mesh);
   }
   const deckR = radiusAt(DECK_Y) + 5;
@@ -1430,7 +1468,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       if (!free(x, z, w / 2, d / 2)) return;
       const o = { x, z, hw: w / 2, hd: d / 2 }; put(o); units.push({ x, z, w, d, h, style, seed: Math.floor(br() * 997) }); obstacles.push({ ...o, top: h });
     };
-    const reach = legacy ? 380 : phone && settings.leanCity ? 860 : phone ? 1250 : 2200; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
+    const reach = BLOCK_REACH; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
     for (let i = -N; i < N; i++) for (let j = -N; j <= N; j++) {
       const cx = (i + 0.5) * GRID; const cz = (j + 0.5) * GRID - 40; const far = Math.hypot(cx, cz); if (far > reach || greens.some((g) => g.i === i && g.j === j)) continue;
       const coarse = far > (phone ? 620 : 1100); const homes = far > 420 || br() < 0.45; const L = GRID / 2 - edge;
@@ -1446,6 +1484,11 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
         }
       }
     }
+    // Further out, one long terrace a side, so the city goes on to the haze.
+    if (!legacy) { const outer = settings.leanCity ? 1600 : 2200; const M = Math.ceil(outer / GRID);
+      for (let i = -M; i < M; i++) for (let j = -M; j <= M; j++) { const cx = (i + 0.5) * GRID; const cz = (j + 0.5) * GRID - 40; const far = Math.hypot(cx, cz); if (far <= reach || far > outer) continue; const L = GRID / 2 - edge;
+        for (const [ax, side] of [[0, -1], [0, 1], [1, -1], [1, 1]]) { const len = (ax ? L - 15.5 : L) * 2 * (0.62 + 0.38 * br()); const sh = (br() - 0.5) * ((ax ? L - 15.5 : L) * 2 - len); const d = 13 + br() * 5; const h = (3 + Math.floor(br() * 5)) * 3.6 + 0.9; const off = side * (L - d / 2); const style = br() < 0.6 ? STYLES.stone : STYLES.brick;
+          if (ax) place(cx + off, cz + sh, d, len, h, style); else place(cx + sh, cz + off, len, d, h, style); } } }
     const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); { const ix = Array.from(g.index.array); ix.splice(18, 6); g.setIndex(ix); g.clearGroups(); }
     const m = named(new THREE.InstancedMesh(g, facade, Math.max(1, units.length)), 'city-blocks'); m.count = units.length;
     units.forEach((b, i) => set(m, i, b.x, 0, b.z, b.w, b.h, b.d));
@@ -1716,7 +1759,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       emblemPulse = Math.max(0, emblemPulse - dt * 0.9);
       const dark = lit;
       for (const e of emblems3d) { e.gold.emissiveIntensity = (0.12 + 0.35 * dark + 1.4 * emblemPulse) * emblemLit; e.edge.opacity = Math.min(1, 0.35 + 0.65 * dark + emblemPulse) * (0.5 + 0.5 * emblemLit); }
-      if (hologram) { hologram.uniforms.uTime.value = t; hologram.uniforms.uAlpha.value = Math.max(0, moon - 0.35) * 1.4 + emblemPulse * 0.3; hologram.mesh.rotation.y = t * 0.15; hologram.mesh.visible = hologram.uniforms.uAlpha.value > 0.01; }
+      if (hologram) { hologram.uniforms.uTime.value = t; hologram.uniforms.uAlpha.value = emblemPulse * Math.max(0, moon - 0.35) * 0.9; hologram.mesh.visible = hologram.uniforms.uAlpha.value > 0.02; hologram.mesh.rotation.y = t * 0.15; hologram.mesh.visible = hologram.uniforms.uAlpha.value > 0.01; }
       // A soft halo only (the reel has none: a wide one hazed the skyline behind the shield).
       if (emblemGlow) emblemGlow.material.opacity = (0.04 + 0.06 * dark + 0.4 * emblemPulse) * emblemLit * emblemLit;
       if (inlay) inlay.material.opacity = 0.55 + 0.4 * dark;

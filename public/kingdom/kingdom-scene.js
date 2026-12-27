@@ -136,8 +136,16 @@ export function detectLegacy({ userAgent = '', screenW = 0, screenH = 0, memory 
 
 export const PHONE_CINEMATIC_CITY = Object.freeze({ shadows: 1024, post: Object.freeze({ gtaoScale: 0.5, gtaoSamples: 8 }), crowdCap: 300, perEvent: 30, targetFps: 30, pixelRatio: 1.5, lifeScale: 0.55, renderScale: true });
 export const KINGDOM_QUALITY_KEY = 'pg1_city_quality';   // renamed with best-first: an old Medium does not hold it back
-export const KINGDOM_SETTLED_KEY = 'pg1_city_settled';
+export const KINGDOM_SETTLED_KEY = 'pg1_city_settled_2';
 export const KINGDOM_TRYING_KEY = 'pg1_city_trying';
+export const KINGDOM_DROPS_KEY = 'pg1_city_drops';
+// One slow spell (a cold start, a busy phone) is not the device's limit: the
+// lower tier is remembered from the second drop on. True when remembered.
+export function rememberDrop(store, tier, now = Date.now()) {
+  let drops = 2; try { drops = 1 + (Number(store.getItem(KINGDOM_DROPS_KEY)) || 0); store.setItem(KINGDOM_DROPS_KEY, String(Math.min(drops, 9))); } catch (e) { drops = 2; }
+  if (drops < 2) return false;
+  writeProbeCache(store, KINGDOM_SETTLED_KEY, tier, now); return true;
+}
 export const DIRECTOR_CUT_MS = 6500;
 
 // The viewer's tier -> the kingdom's.
@@ -588,7 +596,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     if (manual) return;
     // On a phone High is no lighter than Cinematic: the step down is Medium.
     let next = kingdomTierOf(vt); if (coarse && next === 'balanced') next = 'phone';
-    if (probeStore && !forced && next !== tier) writeProbeCache(probeStore, KINGDOM_SETTLED_KEY, next);
+    if (probeStore && !forced && next !== tier) rememberDrop(probeStore, next);
     applyTier(next);
   } });
   const slowWatch = createSlowWatch();
@@ -946,7 +954,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // last probe, and rebuild from the safe tier with a fresh probe.
     setTier: (t) => {
       if (t !== 'auto') return applyTier(t, { manual: true });
-      try { localStorage.removeItem(KINGDOM_QUALITY_KEY); if (probeStore) { probeStore.removeItem(KINGDOM_PROBE_KEY); probeStore.removeItem(KINGDOM_SETTLED_KEY); } } catch (e) { /* private mode */ }
+      try { localStorage.removeItem(KINGDOM_QUALITY_KEY); if (probeStore) { probeStore.removeItem(KINGDOM_PROBE_KEY); probeStore.removeItem(KINGDOM_SETTLED_KEY); probeStore.removeItem(KINGDOM_DROPS_KEY); } } catch (e) { /* private mode */ }
       if (onRebuild) onRebuild(chooseKingdomStart({ profile, coarse, memory }).tier, { auto: true });
     },
     // For the tests and the budget check: what the last frame cost.
