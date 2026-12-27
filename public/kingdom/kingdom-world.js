@@ -203,7 +203,7 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       vec3 wallc = PG_WALL[si] * (0.65 + 0.7 * h3(sd, 577.0, 13.0));
       // Stone fronts in render and stone of several colours (cream, sandstone, white, sage, rose), brick from red to brown.
       if (si == 1) { float hu = h3(sd, 611.0, 17.0); wallc *= hu < 0.25 ? vec3(1.25, 1.12, 0.86) : hu < 0.45 ? vec3(1.1, 0.88, 0.62) : hu < 0.65 ? vec3(1.45, 1.5, 1.55) : hu < 0.8 ? vec3(0.82, 0.98, 0.84) : vec3(1.2, 0.86, 0.78); }
-      else if (si == 2 || si == 4) { float hu = h3(sd, 613.0, 17.0); wallc *= hu < 0.4 ? vec3(1.15, 0.95, 0.9) : hu < 0.7 ? vec3(0.95, 1.25, 1.25) : vec3(1.35, 1.7, 1.5); }
+      else if (si == 2 || si == 4) { float hu = h3(sd, 613.0, 17.0); wallc *= hu < 0.4 ? vec3(0.95, 1.3, 1.35) : hu < 0.7 ? vec3(0.85, 1.35, 1.45) : vec3(1.2, 1.9, 1.8); }
       vec3 col = wallc;
       // Floor bands every six storeys on masonry (thin trim), a cornice at the top; a cap on the rest.
       float top = vTop - vWPos.y;
@@ -222,7 +222,7 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       // Roofs: a light membrane and gravel in patches, weathered.
       if (roof) { col = mix(vec3(0.07, 0.07, 0.075), vec3(0.24, 0.23, 0.22), h3(floor(vWPos.x / 9.0) + 4096.0, floor(vWPos.z / 9.0) + 4096.0, sd)) * mix(0.8, 1.1, h3(floor(vWPos.x / 2.0) + 4096.0, floor(vWPos.z / 2.0) + 4096.0, 7.0));
         // Each roof its own covering: slate, clay tile, pale membrane, copper green or gravel.
-        float rk = h3(sd, 619.0, 19.0); vec3 rc = masonry ? (rk < 0.34 ? vec3(0.1, 0.105, 0.12) : rk < 0.62 ? vec3(0.3, 0.125, 0.07) : rk < 0.74 ? vec3(0.13, 0.24, 0.19) : vec3(0.3, 0.27, 0.22)) : (rk < 0.5 ? vec3(0.4, 0.4, 0.39) : rk < 0.75 ? vec3(0.22, 0.21, 0.2) : vec3(0.11, 0.115, 0.125));
+        float rk = h3(sd, 619.0, 19.0); vec3 rc = masonry ? (rk < 0.34 ? vec3(0.1, 0.105, 0.12) : rk < 0.62 ? vec3(0.25, 0.145, 0.095) : rk < 0.74 ? vec3(0.13, 0.24, 0.19) : vec3(0.3, 0.27, 0.22)) : (rk < 0.5 ? vec3(0.4, 0.4, 0.39) : rk < 0.75 ? vec3(0.22, 0.21, 0.2) : vec3(0.11, 0.115, 0.125));
         float grain = 0.88 + 0.24 * h3(floor(vWPos.x / 1.5) + 4096.0, floor(vWPos.z / 1.5) + 4096.0, 11.0); col = mix(rc * mix(grain, 1.0, smoothstep(0.4, 1.5, fwidth(vWPos.x))), col, 0.22); }
       diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -1430,7 +1430,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
       if (!free(x, z, w / 2, d / 2)) return;
       const o = { x, z, hw: w / 2, hd: d / 2 }; put(o); units.push({ x, z, w, d, h, style, seed: Math.floor(br() * 997) }); obstacles.push({ ...o, top: h });
     };
-    const reach = legacy ? 540 : phone && settings.leanCity ? 960 : phone ? 1250 : 2200; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
+    const reach = legacy ? 540 : phone && settings.leanCity ? 860 : phone ? 1250 : 2200; const N = Math.ceil(reach / GRID); const edge = ROAD_W / 2 + 4.4;
     for (let i = -N; i < N; i++) for (let j = -N; j <= N; j++) {
       const cx = (i + 0.5) * GRID; const cz = (j + 0.5) * GRID - 40; const far = Math.hypot(cx, cz); if (far > reach || greens.some((g) => g.i === i && g.j === j)) continue;
       const coarse = far > (phone ? 620 : 1100); const homes = far > 420 || br() < 0.45; const L = GRID / 2 - edge;
