@@ -87,13 +87,14 @@ test('slow frames give up effects first (occlusion, shadows, crowds, drone detai
   assert.match(read('public/kingdom/kingdom-scene.js'), /if \(!ladder \|\| \(ladder\.atScale && \(!renderScale \|\| renderScale\.atMin\)\)\) governor\.sample\(ms, budget\);/);
 });
 
-test('Auto never picks a tier that cannot hold 30 fps at scale 1.0; on a phone never Cinematic', () => {
-  assert.equal(autoAllowed('cinematic', { coarse: true }), false);
+test('Auto never picks a tier that cannot hold 30 fps at scale 1.0; Cinematic is where it starts', () => {
+  assert.equal(autoAllowed('cinematic', { coarse: true }), true);
   for (const t of ['legacy', 'phone', 'balanced']) assert.equal(autoAllowed(t, { coarse: true }), true);
   assert.equal(autoAllowed('cinematic', { coarse: false }), true);
   assert.ok(!Object.values(KINGDOM_FROM_AUTO).includes('cinematic'), 'the probe never maps to Cinematic');
-  // The start: a phone never starts on Cinematic unless chosen by hand or in the address.
-  for (const memory of [2, 4, 8]) assert.notEqual(chooseKingdomStart({ coarse: true, memory }).tier, 'cinematic');
+  // The start: best first, except a 2 GB phone.
+  for (const memory of [4, 8]) assert.equal(chooseKingdomStart({ coarse: true, memory }).tier, 'cinematic');
+  assert.notEqual(chooseKingdomStart({ coarse: true, memory: 2 }).tier, 'cinematic');
   assert.equal(chooseKingdomStart({ coarse: true, memory: 4, saved: 'cinematic' }).tier, 'cinematic', 'by hand it holds');
   // The probe (run at scale 1.0, before any scaling): the tier it picks fits 30 fps.
   assert.equal(startTier({ coarse: true }), 'low');
@@ -102,7 +103,7 @@ test('Auto never picks a tier that cannot hold 30 fps at scale 1.0; on a phone n
   // In the scene: an automatic change to a tier Auto may not pick is refused; the menu marks Cinematic.
   assert.match(read('public/kingdom/kingdom-scene.js'), /if \(!manual && !autoAllowed\(next, \{ coarse \}\)\) return;/);
   assert.equal(CINEMATIC_PHONE_NOTE, 'may look softer on this phone');
-  assert.match(read('public/kingdom/kingdom-ui.js'), /cin\.textContent = CINEMATIC_PHONE_LABEL; cin\.title = `Chosen by hand: \$\{CINEMATIC_PHONE_NOTE\}`/);
+  assert.match(read('public/kingdom/kingdom-ui.js'), /cin\.title = CINEMATIC_PHONE_NOTE/);
 });
 
 // --- haze ---------------------------------------------------------------------------------
@@ -126,7 +127,7 @@ test('the fog follows the weather, but the first 400 m always stay clear and it 
   assert.ok(fogFactorAt(2500, fogDay) > 0.4, 'fog shows in the distance');
   // The shader uses the same start (PG1_FOG_START), on the live tiers only.
   const scene = read('public/kingdom/kingdom-scene.js');
-  assert.match(scene, /float pg1FogD = max\(vFogDepth - PG1_FOG_START, 0\.0\);/);
+  assert.match(scene, /float pg1FogD = max\(vFogDepth - PG1_FOG_START \* \(1\.0 - smoothstep\(0\.0011, 0\.0018, fogDensity\)\), 0\.0\);/);
   assert.match(scene, /const fogStart = offline \? null : `\$\{FOG_CLEAR_M\.toFixed\(1\)\}`;/);
 });
 

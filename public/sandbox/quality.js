@@ -40,7 +40,7 @@ export const TIER_SETTINGS = Object.freeze({
   cinematic: Object.freeze({ pixelRatio: 2, cascades: 4, shadowMapSize: 8192, gtao: true, bloom: true, aa: 'taa', water: true, sky: 'physical', textures: true, grass: 1.6, forest: 1.4, targetFps: 30, streets: true, coast: true, ibl: true, lod: 160, reflect: 'planar', dof: true, ease: 1.6, foliage: 120000, foliageRadius: 95 })
 });
 
-export const QUALITY_KEY = 'pg1_sandbox_quality';
+export const QUALITY_KEY = 'pg1_universe_quality';
 
 // The starting tier: a saved choice wins; otherwise from the device.
 export function pickTier({ coarse = false, memory = 0, cores = 0, saved = null } = {}) {

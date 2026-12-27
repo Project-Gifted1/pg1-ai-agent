@@ -38,6 +38,42 @@ import { AIRLINER, airlinerLine, airlinerAt, airlinerStep, airlinerThrough } fro
 
 export const TRAM_Z = -200;
 export { GRID };
+// Detailed walkers on a phone: the few nearest the eye, one draw call.
+export const PHONE_WALKERS = 36;
+export const PHONE_WALKER_RANGE = 60;
+// The share of the city's people out of doors by the hour (Dublin): few in
+// the small hours, a morning and an evening peak, busy at lunch.
+const OUT = [[0, 0.22], [3, 0.08], [5.5, 0.15], [8, 0.95], [10, 0.7], [13, 1], [15, 0.8], [17.5, 1], [20, 0.75], [23, 0.35], [24, 0.22]];
+export function peopleOut(hour) {
+  const h = ((Number(hour) || 0) % 24 + 24) % 24;
+  for (let i = 1; i < OUT.length; i++) if (h <= OUT[i][0]) { const [a, x] = OUT[i - 1]; const [b, y] = OUT[i]; return x + (y - x) * (h - a) / (b - a); }
+  return OUT[0][1];
+}
+export const WINDOW_M = 130;   // half the stretch of street that follows the camera
+const JOBS = [['commuter', 0.4], ['shopper', 0.35], ['idler', 0.17], ['runner', 0.08]];
+export function citizen(r, alongX) {
+  let k = r(); let job = 'commuter'; for (const [n, w] of JOBS) { if (k < w) { job = n; break; } k -= w; }
+  const v = job === 'runner' ? 2.7 + r() * 0.5 : job === 'commuter' ? 1.35 + r() * 0.35 : 0.8 + r() * 0.35;
+  return { street: true, alongX, job, block: Math.floor(r() * 3) - 1, side: r() < 0.5 ? -1 : 1, off: 1 + r() * 2, pos: r() * WINDOW_M * 2, dir: r() < 0.5 ? 1 : -1, v, share: r(), every: 28 + r() * 40, stop: job === 'shopper' ? 6 + r() * 9 : job === 'idler' ? 24 : 0, ph: r() * 60 };
+}
+// Where a citizen is at time t. Pure: walking and pauses are worked out from
+// the clock, so nobody jumps when frames run slow.
+export function citizenAt(p, t, hour, cx, cz) {
+  const cyc = p.every; const T = t + p.ph; const f = T % cyc; const walk = cyc - p.stop;
+  const pausing = p.stop > 0 && f > walk;
+  const gone = (Math.floor(T / cyc) * walk + Math.min(f, walk)) * p.v * p.dir;
+  const along = p.alongX ? cx : cz; const across = p.alongX ? cz + 40 : cx;
+  const lane = (Math.round(across / GRID) + p.block) * GRID - (p.alongX ? 40 : 0) + p.side * (ROAD_W / 2 + p.off);
+  const span = WINDOW_M * 2; let u = p.pos + gone - along + WINDOW_M; u = ((u % span) + span) % span; const s = along - WINDOW_M + u;
+  const x = p.alongX ? s : lane; const z = p.alongX ? lane : s;
+  const on = Math.abs(z - RIVER.z) > RIVER.half + 3 && Math.abs(x) < 1700 && Math.abs(z) < 1700 && Math.hypot(x, z) > PLAZA_R;
+  const walkRy = p.alongX ? (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (p.dir > 0 ? 0 : Math.PI);
+  // Someone who stops turns to the shop windows (away from the road).
+  const shopRy = p.alongX ? (p.side > 0 ? 0 : Math.PI) : (p.side > 0 ? Math.PI / 2 : -Math.PI / 2);
+  // Runners are out in the morning and evening; commuters thin out at midday.
+  const share = p.job === 'runner' && !(hour > 6 && hour < 9.5) && !(hour > 17 && hour < 21) ? 2 : p.share;
+  return { x, z, ry: pausing ? shopRy : walkRy, stride: pausing ? 0 : 1, on, share, alongX: p.alongX };
+}
 // Every colour the life uses, for the tests (none may be the enemy red).
 // A pedestrian: legs, a torso a little wider at the shoulders, arms and a
 // head, about 1.75 m tall, merged into one geometry (one draw call for the
@@ -388,7 +424,12 @@ export function createLife(THREE, scene, world, settings) {
   const pigeonMesh = dyn(named(new THREE.InstancedMesh(pigeonGeo, std(LIFE_COLOURS.pigeon), Math.max(1, pigeons.length)), 'rooftop-pigeons'));
   root.add(pigeonMesh);
 
-  // --- people ---
+  // --- people: citizens on an ordinary day ---
+  // Street people live round whoever is looking: each keeps to a pavement
+  // (one block either way) and a stretch of it that follows the camera, so
+  // every street you look at is lived in, with no more figures drawn. Their
+  // day: commuters (brisk, morning and evening), shoppers who stop at windows,
+  // people waiting or chatting, runners; how many are out follows the hour.
   const nWalk = Math.round(1100 * k);
   const people = [];
   for (let i = 0; i < nWalk; i++) {
@@ -396,7 +437,9 @@ export function createLife(THREE, scene, world, settings) {
     if (kind < 0.3) people.push({ ring: PLAZA_R - 2 - r() * 10, a: r() * Math.PI * 2, speed: (0.02 + r() * 0.02) * (r() < 0.5 ? 1 : -1) });
     else if (kind < 0.45) people.push({ bank: r() < 0.5 ? -1 : 1, pos: (r() - 0.5) * 1400, speed: (0.9 + r() * 0.6) * (r() < 0.5 ? 1 : -1) });
     else if (kind < 0.51) people.push({ bridge: true, pos: RIVER.z + (r() - 0.5) * 100, speed: (0.9 + r() * 0.5) * (r() < 0.5 ? 1 : -1), side: r() < 0.5 ? -9.2 : 9.2 });
-    else { const alongX = r() < 0.5; const lane = (Math.floor(r() * 11) - 5) * GRID + (alongX ? -40 : 0) + (r() < 0.5 ? -1 : 1) * (ROAD_W / 2 + 2); if (alongX && inRiver(lane)) { i--; continue; } people.push({ alongX, lane, pos: (r() - 0.5) * 1600, speed: (0.9 + r() * 0.6) * (r() < 0.5 ? 1 : -1) }); }
+    else { const alongX = r() < 0.5; const lane = (Math.floor(r() * 11) - 5) * GRID + (alongX ? -40 : 0) + (r() < 0.5 ? -1 : 1) * (ROAD_W / 2 + 2); if (alongX && inRiver(lane)) { i--; continue; } people.push(citizen(r, alongX)); }
+    // A friend or a partner walks beside some of them.
+    if (people[people.length - 1].street && r() < 0.28) { people.push({ beside: people.length - 1 }); i++; }
   }
   // Shoppers along the plaza's shop fronts (kingdom-shops.js plazaArcade, 59 m
   // out), on the tiers that draw the shops: they walk the arc in front of the
@@ -416,7 +459,7 @@ export function createLife(THREE, scene, world, settings) {
   // Near the camera, on the High, Cinematic and Showcase tiers only: the
   // detailed walkers (kingdom-people.js: limbs with a walk cycle, varied
   // clothes, heights and bags). A phone keeps the light figures alone.
-  const walkCap = !detailed ? 0 : settings.profile === 'showcase' ? WALKER_CAP.showcase : settings.tier === 'cinematic' ? WALKER_CAP.cinematic : WALKER_CAP.balanced;
+  const walkCap = !detailed ? (settings.legacy ? 0 : PHONE_WALKERS) : settings.profile === 'showcase' ? WALKER_CAP.showcase : settings.tier === 'cinematic' ? WALKER_CAP.cinematic : WALKER_CAP.balanced;
   let walkers = null; let walkAttr = null;
   if (walkCap) {
     const wg = walkerGeometry(THREE); walkAttr = walkerAttributes(THREE, walkCap);
@@ -682,7 +725,7 @@ export function createLife(THREE, scene, world, settings) {
       // People. Index fi runs over every figure; umbrellas follow some in the rain.
       let fi = 0; let di = 0;
       const umbShare = Math.min(0.85, rain * 1.2 + (wet > 0.5 ? 0.15 : 0));
-      let ni = 0; const R2 = WALKER_RANGE * WALKER_RANGE;
+      let ni = 0; const range = detailed ? WALKER_RANGE : PHONE_WALKER_RANGE; const R2 = range * range;
       // stride: 1 walking, 0 standing, -1 never detailed (seated at a café).
       const put = (x, y, z, ry, seed, stride = 1) => {
         // A step: the stride's phase from the distance walked (about 0.75 m a
@@ -706,8 +749,17 @@ export function createLife(THREE, scene, world, settings) {
         }
         fi++;
       };
+      const out = peopleOut(hour); const cx = cam ? cam.x : 0; const cz = cam ? cam.z : 0;
       people.forEach((p, i) => {
         let x; let z; let y = 0.05; let ry = 0;
+        if (p.street || p.beside !== undefined) {
+          const q = p.street ? citizenAt(p, t, hour, cx, cz) : { ...people[p.beside].at };
+          if (!p.street && q.on) { q.x += q.alongX ? 0 : 0.75; q.z += q.alongX ? 0.75 : 0; }
+          p.at = q;
+          if (!q.on || q.share > out) { hide(figures, fi); hide(umbrellas, fi); fi++; return; }
+          put(q.x, y, q.z, q.ry, i, q.stride); return;
+        }
+        if (((i * 2654435761) >>> 0) / 4294967296 > out) { hide(figures, fi); hide(umbrellas, fi); fi++; return; }
         if (p.ring) { p.a += p.speed * dt; if (p.arc) { if (p.a > p.arc[1]) p.a = p.arc[0]; else if (p.a < p.arc[0]) p.a = p.arc[1]; } x = Math.cos(p.a) * p.ring; z = Math.sin(p.a) * p.ring; ry = -p.a + (p.speed < 0 ? Math.PI : 0); }
         else if (p.bank) { p.pos += p.speed * dt; if (p.pos > 700) p.pos -= 1400; if (p.pos < -700) p.pos += 1400; x = p.pos; z = RIVER.z + p.bank * (RIVER.half + 2); ry = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2; }
         else if (p.bridge) { p.pos += p.speed * dt; if (p.pos > RIVER.z + 55) p.pos = RIVER.z - 55; if (p.pos < RIVER.z - 55) p.pos = RIVER.z + 55; x = p.side; z = p.pos; y = 10.05; ry = p.speed > 0 ? 0 : Math.PI; }

@@ -56,7 +56,7 @@ async function openCity(browser, origin, { tier, when, fx = '' }) {
   const context = await browser.newContext({ viewport: { width: A07.width, height: A07.height }, screen: { width: A07.width, height: A07.height }, deviceScaleFactor: A07.deviceScaleFactor, isMobile: true, hasTouch: true, colorScheme: 'dark', userAgent: A07.userAgent });
   await routeReplyFont(context);
   await context.addInitScript(({ at, memory, tier }) => {
-    try { localStorage.setItem('pg1_theme', 'dark'); if (tier) localStorage.setItem('pg1_kingdom_quality', tier); } catch (e) { /* private */ }
+    try { localStorage.setItem('pg1_theme', 'dark'); if (tier) localStorage.setItem('pg1_city_quality', tier); } catch (e) { /* private */ }
     try { Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => memory, configurable: true }); } catch (e) { /* read-only */ }
     const real = Date.now.bind(Date); const off = at - real();
     Date.now = () => real() + off;

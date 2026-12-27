@@ -32,7 +32,7 @@ import { TIER_SETTINGS, pickTier, createGovernor, createRenderScale, QUALITY_KEY
 import { createPost } from '../sandbox/post.js';
 import { createControls } from '../sandbox/controls.js';
 import { createWaterMaterial } from '../sandbox/water.js';
-import { buildWorld, RIVER, HERO_BEARING, TOWER_TOP } from './kingdom-world.js';
+import { CITY_GLOW, buildWorld, RIVER, HERO_BEARING, TOWER_TOP } from './kingdom-world.js';
 import { createActors } from './kingdom-actors.js';
 import { createLife, TRAM_Z } from './kingdom-life.js';
 import { loadBrand, BRAND_SVG_URL } from './kingdom-emblem.js';
@@ -69,7 +69,7 @@ export function clearCamera(cam, target, obstacles, clearance = CAMERA_CLEARANCE
 export const HOME_VIEW = Object.freeze({ target: [0, 135, 0], dist: 640, theta: HERO_BEARING, phi: 1.38 });
 // On a phone the overlays cover the top of the view: aim higher and stand
 // further back, so the whole tower sits below them.
-export const HOME_VIEW_PHONE = Object.freeze({ target: [0, 150, 0], dist: 570, theta: HERO_BEARING, phi: 1.37 });
+export const HOME_VIEW_PHONE = Object.freeze({ target: [0, 176, 0], dist: 660, theta: HERO_BEARING, phi: 1.36 });
 // No emblem may come nearer the camera than this in the hero shot (metres).
 export const EMBLEM_CLEARANCE = 150;
 
@@ -99,12 +99,17 @@ export function kingdomTierFromParam(search) {
 // by hand, Low for an iPhone 8-class device, the last probe's pick on this
 // device; else Low on a phone or a 4 GB device (Medium on a computer) and a
 // short probe of real frames that may step up (tier-probe.js).
-export function chooseKingdomStart({ forced = null, search = '', saved = null, cached = null, profile = {}, coarse = false, memory = 0 } = {}) {
+export function chooseKingdomStart({ forced = null, search = '', saved = null, cached = null, settled = null, fell = false, profile = {}, coarse = false, memory = 0 } = {}) {
   if (forced) return { tier: forced, source: 'caller', probe: false, held: true };
   const url = kingdomTierFromParam(search);
   if (url) return { tier: url, source: 'address', probe: false, held: true };
   if (KINGDOM_TIERS.includes(saved)) return { tier: saved, source: 'manual', probe: false, held: true };
   if (detectLegacy(profile)) return { tier: 'legacy', source: 'device', probe: false, held: false };
+  // Best first: the city opens on Cinematic (made for the phone on a phone).
+  // Slow frames give up effects, then pixels, then a tier; where it settles is
+  // kept for a week. 2 GB phones, and one the best tier ended last time, probe.
+  const careful = fell || (coarse && memory > 0 && memory <= 2);
+  if (!careful) return KINGDOM_TIERS.includes(settled) ? { tier: settled, source: 'settled (kept)', probe: false, held: false } : { tier: 'cinematic', source: 'best', probe: false, held: false };
   if (cached && KINGDOM_FROM_AUTO[cached]) return { tier: KINGDOM_FROM_AUTO[cached], source: 'probe (kept)', probe: false, held: false };
   return { tier: KINGDOM_FROM_AUTO[startTier({ coarse, memory })], source: 'probe', probe: true, held: false };
 }
@@ -130,7 +135,9 @@ export function detectLegacy({ userAgent = '', screenW = 0, screenH = 0, memory 
 }
 
 export const PHONE_CINEMATIC_CITY = Object.freeze({ shadows: 1024, post: Object.freeze({ gtaoScale: 0.5, gtaoSamples: 8 }), crowdCap: 300, perEvent: 30, targetFps: 30, pixelRatio: 1.5, lifeScale: 0.55, renderScale: true });
-export const KINGDOM_QUALITY_KEY = 'pg1_kingdom_quality';
+export const KINGDOM_QUALITY_KEY = 'pg1_city_quality';   // renamed with best-first: an old Medium does not hold it back
+export const KINGDOM_SETTLED_KEY = 'pg1_city_settled';
+export const KINGDOM_TRYING_KEY = 'pg1_city_trying';
 export const DIRECTOR_CUT_MS = 6500;
 
 // The viewer's tier -> the kingdom's.
@@ -159,7 +166,7 @@ export function kingdomSettings(tier, { coarse = false, memory = 0 } = {}) {
   // the physical sky. Changed: occlusion at half resolution with 8 samples,
   // 1.5x pixels at most (the render scale lowers them while frames run
   // slow), smaller crowds and a little less ambient life.
-  if (tier === 'cinematic' && coarse && base) Object.assign(base, PHONE_CINEMATIC_CITY, { post: { ...base.post, ...PHONE_CINEMATIC_CITY.post } });
+  if (tier === 'cinematic' && coarse && base) Object.assign(base, PHONE_CINEMATIC_CITY, { lowFigures: true, leanTrees: true, post: { ...base.post, ...PHONE_CINEMATIC_CITY.post } });
   // 4 GB or less (the Galaxy A07): no ambient occlusion (its pass draws the whole city again).
   if (tier === 'cinematic' && coarse && memory && memory <= 4 && base) base.post = { ...base.post, gtao: false };
   // 1.23 (kingdom-look.js): the look by tier, and on a phone sharpness first.
@@ -186,7 +193,8 @@ export function kingdomSettings(tier, { coarse = false, memory = 0 } = {}) {
       // Like Low (the iPhone 8's tier, the model here): six rooftop beacons,
       // no rooftop crane or radar, car cabins drawn as the body's top, lean
       // boats, one fountain spray.
-      Object.assign(base, { leanDrones: true, lowFigures: true, ambientSprites: false, leanCity: true });
+      // Drawn at the screen's own resolution: the A07 is not held back by pixels.
+      Object.assign(base, { pixelRatio: 2, leanDrones: true, lowFigures: true, ambientSprites: false, leanCity: true });
     }
   }
   return Object.freeze({ tier, ...base, look, ease: v ? v.ease : 5, coarse: !!coarse });
@@ -226,7 +234,7 @@ function patchHeightFog(THREE) {
   C.fog_fragment = C.fog_fragment.replace('gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );', `#ifdef PG1_HEIGHT_FOG
       #if defined(FOG_EXP2) && defined(PG1_FOG_START)
         // The foreground stays clear (kingdom-look.js FOG_CLEAR_M): fog only builds beyond it.
-        float pg1FogD = max(vFogDepth - PG1_FOG_START, 0.0);
+        float pg1FogD = max(vFogDepth - PG1_FOG_START * (1.0 - smoothstep(0.0011, 0.0018, fogDensity)), 0.0); // real fog comes right up to you
         fogFactor = 1.0 - exp(-fogDensity * fogDensity * pg1FogD * pg1FogD);
       #endif
       fogFactor = clamp(fogFactor * (0.55 + 0.9 * exp(-max(vPg1FogY, 0.0) / 120.0)), 0.0, 1.0);
@@ -312,13 +320,18 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
   let probeStore = null; try { probeStore = localStorage; } catch (e) { probeStore = null; }
   const profile = { userAgent: navigator.userAgent, screenW: (window.screen && window.screen.width) || 0, screenH: (window.screen && window.screen.height) || 0, memory, touch: !!coarse };
   // A rebuild the probe or the governor asked for stays automatic.
+  let fell = false; try { fell = !!(probeStore && probeStore.getItem(KINGDOM_TRYING_KEY)); } catch (e) { fell = false; }
   const begin = rebuiltAuto && forcedTier
     ? { tier: forcedTier, source: 'auto', probe: !(probeStore && readProbeCache(probeStore, KINGDOM_PROBE_KEY)), held: false }
-    : chooseKingdomStart({ forced: forcedTier, search: location.search, saved, cached: probeStore ? readProbeCache(probeStore, KINGDOM_PROBE_KEY) : null, profile, coarse, memory });
+    : chooseKingdomStart({ forced: forcedTier, search: location.search, saved, cached: probeStore ? readProbeCache(probeStore, KINGDOM_PROBE_KEY) : null, settled: probeStore ? readProbeCache(probeStore, KINGDOM_SETTLED_KEY, Date.now(), KINGDOM_TIERS) : null, fell, profile, coarse, memory });
   // Showcase: asked for by name, never on a phone; it holds its tier.
   const offline = showcase ? kingdomShowcaseSettings({ coarse }) : null;
   if (offline) { begin.tier = 'cinematic'; begin.source = SHOWCASE; begin.probe = false; begin.held = true; }
   let tier = begin.tier;
+  // Marked while the best tier starts; cleared once it has run 12 s, or on a clean close.
+  let tryTimer = null;
+  const doneTrying = () => { clearTimeout(tryTimer); tryTimer = null; try { if (probeStore) probeStore.removeItem(KINGDOM_TRYING_KEY); } catch (e) { /* private mode */ } };
+  if (begin.source === 'best') { try { if (probeStore) probeStore.setItem(KINGDOM_TRYING_KEY, '1'); } catch (e) { /* private mode */ } tryTimer = setTimeout(doneTrying, 12000); }
   const forced = begin.held;
   container.dataset.tierSource = begin.source;
   let settings = offline || kingdomSettings(tier, { coarse, memory });
@@ -566,7 +579,13 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     if (manual) { try { localStorage.setItem(KINGDOM_QUALITY_KEY, tier); } catch (e) { /* not remembered */ } }
     if (onTier) onTier(tier, { manual });
   }
-  const governor = createGovernor({ tier: VIEWER_TIER[tier], budgetMs: 1000 / settings.targetFps, onChange: (vt, { manual }) => { if (!manual) applyTier(kingdomTierOf(vt)); } });
+  const governor = createGovernor({ tier: VIEWER_TIER[tier], budgetMs: 1000 / settings.targetFps, onChange: (vt, { manual }) => {
+    if (manual) return;
+    // On a phone High is no lighter than Cinematic: the step down is Medium.
+    let next = kingdomTierOf(vt); if (coarse && next === 'balanced') next = 'phone';
+    if (probeStore && !forced && next !== tier) writeProbeCache(probeStore, KINGDOM_SETTLED_KEY, next);
+    applyTier(next);
+  } });
   // A tier chosen by the caller (a test, a recording) holds.
   // A tier chosen by hand (remembered on this device) holds too.
   if (forced) governor.setAuto(false);
@@ -590,6 +609,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
 
   // The loop: paused while hidden; frame listeners (the recorder) after each frame.
   const frameFns = new Set();
+  const fogClear = new THREE.Color().setRGB(0.34, 0.52, 0.8);
   const fogGrey = new THREE.Color(); const fogNight = new THREE.Color().setRGB(...NIGHT_SKY.horizon);
   let raf = 0; let last = 0; let running = true; let t0 = performance.now(); let threat = 'calm'; let storm = 0; let alarm = 0;
   const sunDir = new THREE.Vector3();
@@ -674,15 +694,16 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // Blue atmospheric haze, warmer at dusk, that fades the far city.
     // Overcast and rain grey the haze and dim it a little: still daytime.
     scene.fog.color.setRGB(0.14 + 0.32 * light * (1 - 0.5 * dusk) + 0.08 * dusk, 0.19 + 0.36 * light * (1 - 0.5 * dusk) + 0.05 * dusk, 0.36 + 0.36 * light * (1 - 0.5 * dusk));
+    if (!offline) scene.fog.color.lerp(fogClear, light * light * look.sun * (1 - storm) * (1 - dusk) * 0.8);
     { const g = (scene.fog.color.r + scene.fog.color.g + scene.fog.color.b) / 3; scene.fog.color.lerp(fogGrey.setRGB(g, g, g), storm * 0.6).multiplyScalar(1 - storm * (0.4 - 0.25 * light)); }
     // Night: distance haze in the night sky's horizon blue (kingdom-look.js NIGHT_SKY, the reel's mist colour).
-    if (sky.night > 0) scene.fog.color.lerp(fogNight, sky.night);
+    if (sky.night > 0) { scene.fog.color.lerp(fogNight, sky.night); if (!offline) { const g = CITY_GLOW * sky.night; scene.fog.color.r += g; scene.fog.color.g += g * 0.62; scene.fog.color.b += g * 0.36; } }
     // The live fog follows the real weather, scaled and capped (kingdom-look.js
     // liveFog); with PG1_FOG_START the first 400 m stay clear. The Showcase keeps its own.
-    scene.fog.density = settings.noFog ? 0 : offline ? (fogBase + storm * 0.0005 + look.fog * 0.0024) * fogScaleNow : liveFog({ fogBase, storm, fog: look.fog });
+    scene.fog.density = settings.noFog ? 0 : offline ? (fogBase + storm * 0.0005 + look.fog * 0.0024) * fogScaleNow : liveFog({ fogBase, storm, fog: look.fog }) * (1 - 0.35 * look.sun * light) + Math.max(0, look.fog - 0.3) * 0.0019;
     renderer.toneMappingExposure = sky.exposure;
     wx.update(dt, t, look, { target: controls.target, sunDir, light, dusk });
-    world.setWet(wx.state.wet);
+    world.setWet(wx.state.wet); world.setSnow(wx.state.snow);
     if (wetStreets) wetStreets.update(wx.state.wet, dark);
     // The live grade follows the hour and the weather (night teal and orange).
     if (post && post.setMood && (Number(container.dataset.frames) || 0) % 30 === 0) { const mood = liveMood({ light, dusk, rain: look.rain, night: sky.night }); if (mood !== container.dataset.grade) { post.setMood(mood); container.dataset.grade = mood; } }
@@ -917,8 +938,8 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // last probe, and rebuild from the safe tier with a fresh probe.
     setTier: (t) => {
       if (t !== 'auto') return applyTier(t, { manual: true });
-      try { localStorage.removeItem(KINGDOM_QUALITY_KEY); if (probeStore) probeStore.removeItem(KINGDOM_PROBE_KEY); } catch (e) { /* private mode */ }
-      if (onRebuild) onRebuild(KINGDOM_FROM_AUTO[startTier({ coarse, memory })], { auto: true });
+      try { localStorage.removeItem(KINGDOM_QUALITY_KEY); if (probeStore) { probeStore.removeItem(KINGDOM_PROBE_KEY); probeStore.removeItem(KINGDOM_SETTLED_KEY); } } catch (e) { /* private mode */ }
+      if (onRebuild) onRebuild(chooseKingdomStart({ profile, coarse, memory }).tier, { auto: true });
     },
     // For the tests and the budget check: what the last frame cost.
     // The drones' look and whether the scene has an environment map (tests: drones lit on Low with none).
@@ -1010,7 +1031,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     caption: () => captionEvent,
     pause(on) { running = !on; if (on && raf) { cancelAnimationFrame(raf); raf = 0; } else start(); },
     destroy() {
-      running = false; if (raf) cancelAnimationFrame(raf);
+      running = false; if (raf) cancelAnimationFrame(raf); doneTrying();
       document.removeEventListener('visibilitychange', onVis);
       canvas.removeEventListener('webglcontextlost', onLost); canvas.removeEventListener('webglcontextrestored', onRestored);
       if (ro) ro.disconnect();

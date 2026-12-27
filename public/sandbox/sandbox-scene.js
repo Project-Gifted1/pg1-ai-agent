@@ -929,6 +929,15 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
     for (const e of pts) v.add(toScene(e, new THREE.Vector3()).setY(0));
     return v.multiplyScalar(1 / pts.length);
   };
+  // The spot with the most people and buildings within 160 m of it.
+  const liveliest = () => {
+    const pts = world.entities.filter((e) => e.z < 60 && !['plant', 'nature'].includes(e.cls) && !['island', 'lake', 'forest', 'mangrove', 'cloud'].includes(e.base)).map((e) => toScene(e, new THREE.Vector3()).setY(0));
+    if (pts.length < 8) return null;
+    let best = null; let most = 0; const step = Math.max(1, Math.floor(pts.length / 250));
+    for (let i = 0; i < pts.length; i += step) { let n = 0; for (const p of pts) if (p.distanceToSquared(pts[i]) < 25600) n++; if (n > most) { most = n; best = pts[i]; } }
+    const v = new THREE.Vector3(); let n = 0; for (const p of pts) if (p.distanceToSquared(best) < 25600) { v.add(p); n++; }
+    v.multiplyScalar(1 / n); v.y = Math.max(0, (env.heightAt || (() => 0))(v.x, v.z)) + 4; return v;
+  };
   const spread = () => {
     const c = centre(); const ds = world.entities.filter((e) => e.z < world.spaceAlt && e.cls !== 'plant').map((e) => toScene(e, new THREE.Vector3()).setY(0).distanceTo(c)).sort((a, b) => a - b);
     return ds.length ? Math.max(60, ds[Math.floor(ds.length * 0.8)]) : Math.max(world.size.x, world.size.y) / 2;
@@ -1466,7 +1475,7 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
     const nt = Math.min(1, envState.night + envState.space * 0.4);
     matGlow.color.setRGB(0.22 + nt * 1.2, 0.27 + nt * 1.0, 0.36 + nt * 0.6);
     // Under heavy cloud the whole picture is a little darker (exposure), as a camera sees it.
-    renderer.toneMappingExposure = (0.95 + envState.space * 0.15) * (1 - (env.weather ? env.weather.dark : 0) * 0.3 * (1 - envState.space));
+    renderer.toneMappingExposure = (0.95 + envState.space * 0.15) * (1 - (env.weather ? env.weather.dark : 0) * 0.12 * (1 - envState.space)) * (1 + envState.night * (1 - envState.space) * (0.35 + 0.9 * (env.weather ? env.weather.dark : 0)));
     // Looking at space (above the space altitude, or the Space view): the
     // sky stays crisp (post.js setSky: no depth of field, unjittered TAA,
     // bloom held under the stars).
@@ -1634,6 +1643,8 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
         controls.maxDist = Math.max(20000, span * 6);
         controls.jumpTo({ target: centre(), dist: Math.min(span * 0.85, spread() * 2.6), phi: 0.95, theta: 0.8 });
         setMode('overview', { quiet: true });
+        // Open where life is (the busiest place), near enough to see it; Overview still shows the whole world.
+        { const v = liveliest(); if (v) { const span = Math.max(world.size.x, world.size.y); const o = { target: v, dist: Math.min(span * 0.85, spread() * 2.6, 420), phi: 1.22 }; if (!offline) { controls.jumpTo({ ...o, theta: 0.8 }); controls.flyTo(o); } } }
       }
       if (selectedId && !world.entities.some((e) => e.id === selectedId)) select(null);
       else if (selectedId && onSelect) { const e = world.entities.find((x) => x.id === selectedId); if (e) onSelect(describe(e)); }
@@ -1691,7 +1702,7 @@ async function create3d(container, { coarse, threeUrl, onSelect, tier = 'high', 
     tier: () => governor.tier,
     governor,
     cameraState: () => ({ target: controls.target.clone(), dist: controls.dist, theta: controls.theta, phi: controls.phi, mode, selectedId }),
-    restoreCamera(st) { if (!st) return; controls.jumpTo({ target: st.target, dist: st.dist, theta: st.theta, phi: st.phi }); if (st.selectedId && world.entities.some((e) => e.id === st.selectedId)) { select(st.selectedId, { follow: false }); } setMode(st.mode === 'follow' && !selectedId ? 'free' : st.mode, { quiet: true }); schedule(); },
+    restoreCamera(st) { if (!st) return; controls.jumpTo({ target: st.target, dist: st.dist, theta: st.theta, phi: st.phi }); if (st.selectedId && world.entities.some((e) => e.id === st.selectedId)) { select(st.selectedId, { follow: false }); } setMode(st.mode === 'follow' && !selectedId ? 'free' : st.mode, { quiet: true }); if (st.mode === 'overview') controls.flyTo({ target: st.target, dist: st.dist, theta: st.theta, phi: st.phi }); schedule(); },
     select(id) { select(id); schedule(); },
     selected: () => selectedId,
     clock: () => clockOf(world),
@@ -1728,17 +1739,30 @@ function savedTier() { try { return localStorage.getItem(QUALITY_KEY); } catch (
 function saveTier(t) { try { if (t) localStorage.setItem(QUALITY_KEY, t); else localStorage.removeItem(QUALITY_KEY); } catch (e) { /* private mode */ } }
 // The automatic pick from the last probe on this device (tier-probe.js).
 export const PROBE_KEY = 'pg1_sandbox_probe';
+// Best first: the view opens on Cinematic (made for the phone on a phone:
+// quality.js PHONE_CINEMATIC). When frames run slow it draws fewer pixels,
+// and only then steps down a tier; the tier it settles on is kept for a week.
+export const BEST_TIER = 'cinematic';
+export const SETTLED_KEY = 'pg1_sandbox_settled';
+// Set while the best tier starts and cleared once it has run a while. Still
+// set at the next start: that start ended the page, so begin low and probe.
+export const TRYING_KEY = 'pg1_sandbox_trying';
+export const TRYING_MS = 12000;
 const store = () => { try { return localStorage; } catch (e) { return null; } };
 
 // How the starting tier is chosen, in order: the caller's (a test, a
 // recording), ?quality= in the address (the operator, this visit only), a
 // tier kept by hand from the Quality menu, the last probe's pick on this
-// device, else Low on a phone (Medium on a computer) and a probe.
-export function chooseStart({ tier = null, search = '', saved = null, cached = null, coarse = false, memory = 0 } = {}) {
+// device (settled: where the best tier stepped down to), else the best tier.
+// A phone with 2 GB or less, or one the best tier ended last time (fell),
+// starts on Low (Medium on a computer) with a probe instead.
+export function chooseStart({ tier = null, search = '', saved = null, cached = null, settled = null, fell = false, coarse = false, memory = 0 } = {}) {
   if (tier) return { tier, source: 'caller', probe: false, auto: false };
   const url = overrideTier(search, TIERS);
   if (url) return { tier: url, source: 'address', probe: false, auto: false };
   if (saved && saved !== 'auto' && TIERS.includes(saved)) return { tier: saved, source: 'manual', probe: false, auto: false };
+  const careful = fell || (coarse && memory > 0 && memory <= 2);
+  if (!careful) return settled && TIERS.includes(settled) ? { tier: settled, source: 'settled (kept)', probe: false, auto: true } : { tier: BEST_TIER, source: 'best', probe: false, auto: true };
   if (cached && AUTO_TIERS.includes(cached)) return { tier: cached, source: 'probe (kept)', probe: false, auto: true };
   return { tier: startTier({ coarse, memory }), source: 'probe', probe: true, auto: true };
 }
@@ -1748,7 +1772,12 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
   const saved = savedTier();
   const memory = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 0;
   const st = store();
-  const start = chooseStart({ tier, search: typeof location !== 'undefined' ? location.search : '', saved, cached: st ? readProbeCache(st, PROBE_KEY) : null, coarse, memory });
+  let fell = false; try { fell = !!(st && st.getItem(TRYING_KEY)); } catch (e) { fell = false; }
+  const start = chooseStart({ tier, search: typeof location !== 'undefined' ? location.search : '', saved, cached: st ? readProbeCache(st, PROBE_KEY) : null, settled: st ? readProbeCache(st, SETTLED_KEY, Date.now(), TIERS) : null, fell, coarse, memory });
+  let tryTimer = null;
+  const doneTrying = () => { clearTimeout(tryTimer); tryTimer = null; try { if (st) st.removeItem(TRYING_KEY); } catch (e) { /* private mode */ } };
+  const tryBest = () => { clearTimeout(tryTimer); try { if (st) st.setItem(TRYING_KEY, '1'); } catch (e) { /* private mode */ } tryTimer = setTimeout(doneTrying, TRYING_MS); };
+  if (start.source === 'best') tryBest();
   // Showcase: asked for by name, desktop only; it holds (no probe, no governor).
   const offline = !!(showcase && showcaseSettings({ coarse }));
   let auto = offline ? false : start.auto;
@@ -1770,7 +1799,7 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
   let inner = null; let lastWorld = null; let lastDuration = 1200; let busy = null; let destroyed = false;
   // Recording: the tier stays as it is (a change rebuilds the view: a freeze on video).
   let recordingOn = false;
-  const opts = () => ({ coarse, threeUrl, onSelect, tier: current, probe: probing, onProbe, tierSource, probeMs, showcase: offline, onTierChange: (t) => { if (auto && !recordingOn) { tierSource = 'governor'; switchTo(t, { manual: false }); } } });
+  const opts = () => ({ coarse, threeUrl, onSelect, tier: current, probe: probing, onProbe, tierSource, probeMs, showcase: offline, onTierChange: (t) => { if (auto && !recordingOn) { tierSource = 'governor'; if (st) writeProbeCache(st, SETTLED_KEY, t); switchTo(t, { manual: false }); } } });
   async function build(state) {
     const s = await create3d(container, opts());
     if (!s) return null;
@@ -1831,8 +1860,8 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
     stats: () => call('stats') || null,
     // 'auto', or a tier to keep (remembered on this device).
     async setQuality(t) {
-      // Auto: probe again from the safe tier (the last pick is forgotten).
-      if (t === 'auto') { auto = true; saveTier('auto'); try { if (st) st.removeItem(PROBE_KEY); } catch (e) { /* none */ } probing = true; tierSource = 'probe'; await switchTo(startTier({ coarse, memory }), { manual: true, force: true }); if (inner) inner.governor.setAuto(true); if (onQuality) onQuality({ tier: current, auto, manual: true }); return; }
+      // Auto: from the best tier again (the last picks are forgotten).
+      if (t === 'auto') { auto = true; saveTier('auto'); try { if (st) { st.removeItem(PROBE_KEY); st.removeItem(SETTLED_KEY); } } catch (e) { /* none */ } const again = chooseStart({ coarse, memory }); probing = again.probe; tierSource = again.source; if (again.source === 'best') tryBest(); await switchTo(again.tier, { manual: true, force: true }); if (inner) inner.governor.setAuto(true); if (onQuality) onQuality({ tier: current, auto, manual: true }); return; }
       if (!TIERS.includes(t)) return;
       auto = false; saveTier(t); probing = false; tierSource = 'manual';
       await switchTo(t, { manual: true });
@@ -1840,6 +1869,6 @@ export async function createSandboxScene(container, { reducedMotion = false, coa
       if (onQuality) onQuality({ tier: current, auto, manual: true });
     },
     get inner() { return inner; },
-    destroy() { destroyed = true; if (inner) inner.destroy(); inner = null; }
+    destroy() { destroyed = true; doneTrying(); if (inner) inner.destroy(); inner = null; }
   };
 }

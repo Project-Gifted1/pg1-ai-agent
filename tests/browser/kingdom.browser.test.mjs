@@ -76,7 +76,7 @@ const IN_CI = !!process.env.CI;
 const DESKTOP_TIER = IN_CI ? 'phone' : 'cinematic';
 // The 412 px checks are of the Phone (Medium) tier's city: pinned everywhere,
 // since Auto starts a touch screen on Low (tier-probe.js).
-const forcePhoneTierInCi = (page) => page.evaluate(() => { try { localStorage.setItem('pg1_kingdom_quality', 'phone'); } catch (e) {} });
+const forcePhoneTierInCi = (page) => page.evaluate(() => { try { localStorage.setItem('pg1_city_quality', 'phone'); } catch (e) {} });
 const frameCount = (page) => page.evaluate(() => Number(document.getElementById('kingdom-view').dataset.frames || 0));
 // After a camera move (an instant jump; the camera's lift off rooftops eases
 // over about a second of scene time): wait until at least `n` more frames
@@ -367,7 +367,7 @@ test(`desktop, ${IN_CI ? 'Phone tier (CI; Cinematic locally)' : 'Cinematic'}: th
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, colorScheme: 'dark' });
   await routeReplyFont(context);
-  await context.addInitScript((tier) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_kingdom_quality', tier); } catch (e) {} }, DESKTOP_TIER);
+  await context.addInitScript((tier) => { try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_city_quality', tier); } catch (e) {} }, DESKTOP_TIER);
   const page = await context.newPage();
   await page.goto(origin + '/', { waitUntil: 'load' });
   await page.fill('#auth-user', 'operator'); await page.fill('#auth-pass', 'passkey'); await page.press('#auth-pass', 'Enter');

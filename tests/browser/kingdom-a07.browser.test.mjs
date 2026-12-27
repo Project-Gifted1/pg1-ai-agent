@@ -49,7 +49,7 @@ async function openA07(t, { tier, weather, at = NIGHT }) {
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, screen: { width: 360, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark', userAgent: A07_UA });
   await routeReplyFont(context);
   await context.addInitScript(({ at, tier }) => {
-    try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_kingdom_quality', tier); } catch (e) { /* private */ }
+    try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_city_quality', tier); } catch (e) { /* private */ }
     try { Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 4, configurable: true }); } catch (e) { /* read-only */ }
     const real = Date.now.bind(Date); const off = at - real(); Date.now = () => real() + off;
   }, { at, tier });
@@ -70,7 +70,7 @@ async function openA07(t, { tier, weather, at = NIGHT }) {
 const frames = async (page, n) => { const f0 = await page.evaluate(() => Number(document.getElementById('kingdom-view').dataset.frames || 0)); await page.waitForFunction((k) => Number(document.getElementById('kingdom-view').dataset.frames || 0) >= k, f0 + n, { timeout: 600000, polling: 100 }); };
 
 for (const [name, weather] of [['night, rain', { state: 'rain', source: 'open-meteo', cloud: 0.95 }], ['night, clear', { state: 'clear', source: 'open-meteo', cloud: 0.05 }]]) {
-  test(`Galaxy A07 profile, Medium (the default), ${name}: under 150 draw calls and 400k triangles, sharp, clear foreground`, { skip, timeout: 900000 }, async (t) => {
+  test(`Galaxy A07 profile, Medium, ${name}: under 150 draw calls and 400k triangles, sharp, clear foreground`, { skip, timeout: 900000 }, async (t) => {
     const { page, errors } = await openA07(t, { tier: 'phone', weather });
     await page.evaluate(() => { const s = window.kingdomUi.scene(); s.home(); s.settleWeather(); });
     await frames(page, 4);
@@ -82,12 +82,12 @@ for (const [name, weather] of [['night, rain', { state: 'rain', source: 'open-me
     assert.ok(st.triangles > 0 && st.triangles < 400000, `${st.triangles} triangles`);
     assert.ok(Number(d.renderPixels) >= 0.8, `drawn at ${d.renderPixels} of the screen`);
     assert.equal(d.finish, 'on');
-    assert.ok(Number(d.sharpen) > 0, 'sharpened after the upscale');
+    assert.ok(Number(d.renderPixels) >= 1 ? Number(d.sharpen) === 0 : Number(d.sharpen) > 0, 'full resolution, or sharpened after the upscale');
     assert.equal(st.fogAt400, 0, 'the first 400 m stay clear');
     assert.equal(st.targetFps, 30);
     const opt = await page.locator('#kingdom-quality option[value="cinematic"]').textContent();
-    assert.equal(opt, 'Cinematic (manual)');
-    assert.equal(await page.locator('#kingdom-quality option[value="cinematic"]').getAttribute('title'), 'Chosen by hand: may look softer on this phone');
+    assert.equal(opt, 'Cinematic');
+    assert.equal(await page.locator('#kingdom-quality option[value="cinematic"]').getAttribute('title'), 'may look softer on this phone');
     assert.deepEqual(errors, []);
   });
 }
@@ -145,7 +145,7 @@ test('Galaxy A07 profile, 360 px: the banner never leaves a word alone on its la
   });
   t.diagnostic(`quality menu: inner ${Math.round(q.inner)} px; labels ${q.widths.map((w) => `${w.text} ${Math.round(w.w)}`).join(', ')}`);
   for (const w of q.widths) assert.ok(w.w <= q.inner + 0.5, `"${w.text}" (${w.w} px) is cut off in ${q.inner} px`);
-  assert.ok(q.widths.some((w) => w.text === 'Cinematic (manual)'));
+  assert.ok(q.widths.some((w) => w.text === 'Cinematic'));
   assert.ok(q.right <= q.vw, 'the menu stays on screen');
   assert.deepEqual(errors, []);
 });

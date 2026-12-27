@@ -32,8 +32,10 @@ test('Low, Medium, High and Cinematic on screen; the probe\'s tiers map onto the
   assert.ok(!Object.values(KINGDOM_FROM_AUTO).includes('cinematic'));
 });
 
-test('the Galaxy A07 starts on Low and probes; its GPU keeps it there', () => {
-  const s = chooseKingdomStart(A07);
+test('the Galaxy A07 opens on the best tier; after a failed start it goes low and probes', () => {
+  assert.deepEqual(chooseKingdomStart(A07), { tier: 'cinematic', source: 'best', probe: false, held: false });
+  assert.deepEqual(chooseKingdomStart({ ...A07, settled: 'phone' }), { tier: 'phone', source: 'settled (kept)', probe: false, held: false });
+  const s = chooseKingdomStart({ ...A07, fell: true });
   assert.deepEqual(s, { tier: 'legacy', source: 'probe', probe: true, held: false });
   // Low's render work on a Mali-G57 MC2 class GPU: well over what Medium at 60 fps needs.
   assert.equal(KINGDOM_FROM_AUTO[tierFromProbe({ workMs: 12, probed: KINGDOM_TO_AUTO[s.tier], coarse: true, memory: 4 })], 'legacy');
@@ -42,9 +44,9 @@ test('the Galaxy A07 starts on Low and probes; its GPU keeps it there', () => {
   assert.equal(KINGDOM_FROM_AUTO[tierFromProbe({ workMs: 0.5, probed: 'low', coarse: true, memory: 4 })], 'phone');
 });
 
-test('an iPhone 8 is Low without a probe; a computer starts on Medium and probes', () => {
+test('an iPhone 8 is Low without a probe; a computer opens on the best tier', () => {
   assert.deepEqual(chooseKingdomStart(IPHONE8), { tier: 'legacy', source: 'device', probe: false, held: false });
-  assert.deepEqual(chooseKingdomStart(DESKTOP), { tier: 'phone', source: 'probe', probe: true, held: false });
+  assert.deepEqual(chooseKingdomStart(DESKTOP), { tier: 'cinematic', source: 'best', probe: false, held: false });
 });
 
 test('the operator\'s override, a tier kept by hand, the kept probe', () => {
@@ -56,7 +58,7 @@ test('the operator\'s override, a tier kept by hand, the kept probe', () => {
   assert.equal(kingdomTierFromParam('?quality=nope'), null);
   assert.deepEqual(chooseKingdomStart({ ...A07, search: '?quality=high', saved: 'phone' }), { tier: 'balanced', source: 'address', probe: false, held: true });
   assert.deepEqual(chooseKingdomStart({ ...A07, saved: 'phone' }), { tier: 'phone', source: 'manual', probe: false, held: true });
-  assert.deepEqual(chooseKingdomStart({ ...DESKTOP, cached: 'high' }), { tier: 'balanced', source: 'probe (kept)', probe: false, held: false });
+  assert.deepEqual(chooseKingdomStart({ ...DESKTOP, fell: true, cached: 'high' }), { tier: 'balanced', source: 'probe (kept)', probe: false, held: false });
   assert.deepEqual(chooseKingdomStart({ ...A07, forced: 'cinematic' }), { tier: 'cinematic', source: 'caller', probe: false, held: true });
 });
 

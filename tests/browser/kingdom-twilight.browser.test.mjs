@@ -59,7 +59,7 @@ async function openCity(t) {
   await routeReplyFont(context);
   // The page's clock, movable: Date.now runs from the moment set by window.__pg1At.
   await context.addInitScript(({ at, tier }) => {
-    try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_kingdom_quality', tier); } catch (e) { /* private */ }
+    try { localStorage.setItem('pg1_theme', 'dark'); localStorage.setItem('pg1_city_quality', tier); } catch (e) { /* private */ }
     const real = Date.now.bind(Date); let off = at - real();
     Date.now = () => real() + off;
     window.__pg1At = (ms) => { off = ms - real(); };
