@@ -472,6 +472,10 @@ test('the 28 Dec report that was wrong: Cloudflare\'s always-red build is not a 
   assert.equal(fromGithubEvent('check_suite', { action: 'completed', repository: { full_name: REPO }, check_suite: { conclusion: 'failure', app: { name: 'Cloudflare Workers and Pages', slug: 'cloudflare-workers-and-pages' }, pull_requests: [{ number: 5 }] } }).items.length, 0);
   const r = composeReport({ target_type: 'pr', target_id: `${REPO}#487` }, { state: ciState(runs).state, info: { title: '[lab e2fd20c0] Prototype: check_mcp_server_security' } });
   assert.equal(r.body, '**Check MCP server security**\nNew tool · #487 · Checks passed\n\nEvery check that counts has passed.\n\n**Next**: Nothing yet. PG1 asks you on a card before it merges.');
+  const lab = (tests, state) => composeReport({ target_type: 'lab', target_id: '3721ad4c-0000-4000-8000-000000000000' }, { state, info: { exp: { kind: 'code', goal: 'Prototype: check_mcp_server_security. x', budget_usd: 2, error: 'test: failed', result: { code: { tests } } } } }).body;
+  assert.match(lab({ passed: false, summary: '- prototype x: the exam: the exam: 11 of 16 right, 0 false alarms (needs every practice case, 13 in all and at most 1 false alarm): y' }, 'failed'), /\nIt got 11 of 16 right on its exam\. It needs 13\.\n/);
+  assert.match(lab({ passed: false, summary: 'the exam: 13 of 16 right, 3 false alarms (needs every practice case, 13 in all' }, 'failed'), /13 of 16 right on its exam, but raised 3 false alarms\./);
+  assert.match(lab({ passed: true, summary: '# pass 9\n# exam check_mcp_server_security: 15 of 16' }, 'done'), /with 15 of 16 right on its exam\./);
   assert.equal(plainName('Fix the feed'), 'Fix the feed'); assert.equal(plainName('check_x402_url. Why'), 'Check x402 URL'); assert.equal(plainName(''), '');
   const evil = composeReport({ target_type: 'pr', target_id: `${REPO}#1` }, { state: 'merged', info: { title: '<img src=x onerror=alert(1)>' } }); assert.equal(evil.actions.find((a) => a.kind === 'report_card').card.heading, '<img src=x onerror=alert(1)>', 'kept as text: the page escapes it');
 });

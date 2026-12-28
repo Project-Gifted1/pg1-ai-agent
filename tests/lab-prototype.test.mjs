@@ -325,6 +325,16 @@ test('it gives up plainly after the limit, and the next idea can then be asked a
   const again = await handleOpportunitiesCommand({ text: `/opportunities approve ${(await w.idea()).id.slice(0, 8)}`, env: ENV, ...SUP, fetchImpl: w.fetchImpl, isOperator: true, getStats: STATS }); assert.match(again.reply, /^Prototyping/); assert.equal((await w.task()).status, 'lab_running');
 });
 
+test('the general lab loop leaves prototypes alone: no second card, no rerun without the exam (28 Dec, lab e2fd20c0)', async () => {
+  const { labAutopilot, promotable } = await import('../lib/autonomous/capabilities.mjs'); const { pickNext, agendaFromHistory } = await import('../lib/lab/agenda.mjs');
+  const e = { id: 'e2fd20c0-0000-4000-8000-000000000000', goal: 'Prototype: check_mcp_server_security. x', kind: 'code', status: 'done', gate: { pass: true }, promoted_stage: 'none', candidate: { type: 'code', followed: true, opportunity_id: 'o' } };
+  const out = await labAutopilot({ listExperiments: async () => [e] }); assert.equal(out.needsApproval, undefined); assert.equal(promotable({ ...e, candidate: { type: 'skill' } }), true);
+  assert.ok((await labAutopilot({ listExperiments: async () => [{ ...e, goal: 'g', candidate: { type: 'skill' } }] })).needsApproval, 'other work still asks');
+  const open = (goal) => ({ id: goal, goal, status: 'open', attempts: 0, priority: 5 });
+  assert.equal(pickNext([open('Prototype: x. y'), open('Weekly opportunity scan: from'), open('Set the price to 0.005 USD')]), null); assert.equal(pickNext([open('Prototype: x'), open('Read the A2A spec')]).goal, 'Read the A2A spec');
+  assert.ok(!JSON.stringify(agendaFromHistory([{ ...e, status: 'failed', gate: null, created_at: '2026-12-28T00:00:00Z' }])).includes('Prototype'));
+});
+
 test('declining closes the idea; an idea with no checked evidence is never asked about; guests get nothing', async () => {
   const w = await world(); await scan(w); await w.lab([JSON.stringify({ summary: 's', proposals: [IDEA] })]); await w.tick(); await w.decide((await w.task()).id, 'decline');
   assert.equal((await w.idea()).status, 'dismissed'); await w.tick(); assert.equal(w.pushes.length, 1); assert.equal(w.gh.dispatches.length, 1);
