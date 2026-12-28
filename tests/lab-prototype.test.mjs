@@ -282,7 +282,7 @@ test('idea -> your yes -> build, failing test, retry -> checks -> your final yes
   const seen2 = []; const second = await w.lab(['```js\n' + GOOD + '```'], { pr: 501, seen: seen2 }); assert.match(seen2[0], /expected flagged/); assert.equal(second.code.tests.passed, true, second.code.tests.summary);
   await w.tick(); assert.equal((await w.task()).status, 'lab_running', 'no card while the checks have not run');
   w.gh.checks.set(501, [{ name: 'npm test', status: 'in_progress', conclusion: null }]); await w.sync(); await w.tick(); assert.equal((await w.task()).status, 'lab_running', 'no card while they run');
-  w.gh.checks.set(501, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'success' }, { name: 'Workers Builds: pg1-ai-agent', status: 'completed', conclusion: 'failure' }]);
+  w.gh.checks.set(501, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'success' }, { name: 'Workers Builds: pg1-ai-agent', status: 'completed', conclusion: 'failure' }, { name: '3D browser tests (city)', status: 'in_progress', conclusion: null }]);
   await w.sync(); await w.tick(); t = await w.task(); o = await w.idea();
   assert.equal(t.status, 'needs_approval'); assert.equal(t.approval.action, 'code:merge'); assert.equal(t.pr_number, 501); assert.equal(w.pushes.length, 2); assert.match(w.pushes[1].body, /final approval/);
   assert.equal((await w.db.query('select count(*)::int n from public.pending_actions')).rows[0].n, 0, 'one final card, not two'); assert.deepEqual(w.merges, [], 'nothing merges before the final yes');
@@ -292,7 +292,7 @@ test('idea -> your yes -> build, failing test, retry -> checks -> your final yes
 
 test('a prototype whose GitHub checks fail never reaches the final card', async () => {
   const w = await world(); await scan(w); await w.lab([JSON.stringify({ summary: 's', proposals: [IDEA] })]); await w.tick(); await w.decide((await w.task()).id, 'approve');
-  await w.lab(['```js\n' + GOOD + '```'], { pr: 502 }); w.gh.checks.set(502, [{ name: 'npm test', status: 'completed', conclusion: 'failure' }]); await w.sync(); await w.tick();
+  await w.lab(['```js\n' + GOOD + '```'], { pr: 502 }); w.gh.checks.set(502, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'failure' }]); await w.sync(); await w.tick();
   const t = await w.task(); assert.notEqual(t.status, 'needs_approval'); assert.equal(w.gh.dispatches.length, 3, 'built again with the reason'); assert.match(w.last().input.failure, /gate: evals/);
 });
 
