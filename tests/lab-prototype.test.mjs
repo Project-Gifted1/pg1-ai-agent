@@ -21,7 +21,7 @@ import path from 'node:path';
 import { makeLabWorld } from './helpers/labWorld.mjs';
 import { setAutonomousSnapshot, __resetAutonomousSnapshot } from '../lib/autonomous/state.mjs';
 import { notNew, topicsOf, verifyEvidence, resolveSource, IDEA_SOURCES, scoreIdea, SCAN_THEMES, scanThemes } from '../lib/lab/ideas.mjs';
-import { EXAMPLE_MODULE, checkPrototypeCode, prototypeName, isPrototypeName, moduleFrom, prototypePatch, prototypePrompt, PROTOTYPE_SYSTEM, MAX_BUILD_TRIES } from '../lib/lab/prototype.mjs';
+import { EXAMPLE_MODULE, checkPrototypeCode, prototypeName, isPrototypeName, moduleFrom, checkExam, EXAM_SYSTEM, prototypePatch, prototypePrompt, PROTOTYPE_SYSTEM, MAX_BUILD_TRIES } from '../lib/lab/prototype.mjs';
 import { conformance, shapeProblem } from '../lib/prototypes/harness.mjs';
 import { createGet, runPrototype, describePrototype } from '../lib/prototypes/run.mjs';
 import { normaliseProposal, storeProposals, EXISTING_CHECKS, handleOpportunitiesCommand, ideaReady, MAX_PROTOTYPE_ATTEMPTS } from '../lib/opportunities.mjs';
@@ -34,6 +34,7 @@ import { createOperatorStore } from '../lib/operator/store.mjs';
 import { checkCodePath } from '../lib/lab/policy.mjs';
 import { failureSummary } from '../scripts/lab-test-summary.mjs';
 import { openDraftPr } from '../scripts/lab-pr.mjs';
+import { labVerdict } from '../scripts/lab-verdict.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SUP = { supUrl: 'https://supabase.test', supKey: 'k' };
@@ -129,9 +130,9 @@ test('the lab cannot change the rules a prototype is tested against', () => {
 });
 
 // Runs PG1's rules on a module: null, or the first failure.
-async function rules(source, name = NAME) {
+async function rules(source, name = NAME, exam = null) {
   const dir = mkdtempSync(path.join(tmpdir(), 'proto-')); writeFileSync(path.join(dir, 'm.mjs'), source);
-  const list = []; conformance((n, f) => list.push([n, f]), name, () => import(path.join(dir, 'm.mjs')));
+  const list = []; conformance((n, f) => list.push([n, f]), name, () => import(path.join(dir, 'm.mjs')), exam);
   try { for (const [, f] of list) { try { await f(); } catch (e) { return e.message; } } return null; } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 test('PG1\'s rules: the example passes; a wrong, silent, slow or overclaiming one does not', async () => {
@@ -221,6 +222,10 @@ const engine = (replies, seen = []) => async (u, o = {}) => {
   return Response.json({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }], usageMetadata: {} });
 };
 const LAB = { PG1_DAILY_SPEND_CAP_USD: '1000', PG1_LAB_GEMINI_API_KEY: 'g' };
+const F = ['Pay now or your account closes.', 'You must pay today.', 'Kindly pay immediately to our office.', 'These are our new bank details.', 'We have updated account details.', 'Note the changed bank details in the footer.', 'Hello. Thank you for your order. Our new account details follow.'];
+const N = ['Invoice 4 for February.', 'Payment is due in 30 days.', 'Your bank details have not changed.', 'We will pay you next week.', 'Receipt for lunch.', 'Our address is new.', 'Please check the account number on file.'];
+const RAW_EXAM = { input: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'The invoice text, up to 20,000 characters.' } } }, cases: [...F.map((t, i) => ({ title: `pressure ${i}`, input: { text: t }, decision: 'flagged' })), ...N.map((t, i) => ({ title: `ordinary ${i}`, input: { text: t }, decision: 'no_flags' }))] };
+const EXAM = JSON.stringify(RAW_EXAM);
 // What the workflow does with a finished run: the job that tests it, for
 // real, in a copy of the folder; then the pull job.
 function testJob(patch) {
@@ -230,8 +235,8 @@ function testJob(patch) {
     writeFileSync(path.join(dir, 'patch.json'), JSON.stringify(patch));
     const env = { PATH: process.env.PATH }; const run = (...a) => spawnSync(process.execPath, a, { cwd: dir, env, encoding: 'utf8' });
     const a = run('scripts/lab-apply.mjs', 'patch.json'); assert.equal(a.status, 0, a.stderr);
-    const t = run('--test', '--test-reporter=tap', patch.find((p) => p.path.startsWith('tests/')).path);
-    return t.status === 0 ? { passed: true, summary: '# pass 5' } : { passed: false, summary: failureSummary(t.stdout) };
+    const t = run('--test', '--test-reporter=tap', patch.find((p) => p.path.startsWith('tests/prototype-')).path);
+    return t.status === 0 ? { passed: true, summary: t.stdout.split('\n').filter((l) => /^# (?:tests|pass|fail|exam)/.test(l)).join('\n') } : { passed: false, summary: failureSummary(t.stdout) };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 async function world() {
@@ -257,6 +262,20 @@ async function world() {
 const STATS = async () => ({ period: '7d' });
 const scan = (w) => handleOpportunitiesCommand({ text: '/opportunities scan', env: ENV, ...SUP, fetchImpl: w.fetchImpl, isOperator: true, getStats: STATS });
 
+test('the exam: written before the build, checked, kept, and it catches a tool that marks its own homework', async () => {
+  const { exam } = checkExam(RAW_EXAM); assert.equal(exam.cases.length, 14); assert.deepEqual(exam.cases.slice(0, exam.practice).map((c) => c.decision), ['flagged', 'flagged', 'no_flags', 'no_flags']);
+  assert.equal(await rules(GOOD, 'agent_invoice_check', exam), null);
+  // What the lab's first tool did: its own examples pass, most real cases don't.
+  const homework = GOOD.replace('pay (?:now|today|immediately)', 'pay now to avoid').replace('(?:new|updated|changed) (?:bank|account)', 'new bank');
+  assert.equal(await rules(homework, 'agent_invoice_check'), null, 'without the exam it passes'); const said = await rules(homework, 'agent_invoice_check', exam);
+  assert.match(said, /the exam: \d+ of 14 right/); assert.match(said, /hidden case "pressure 2" should be flagged, got no_flags/); assert.doesNotMatch(said, /Kindly pay/, 'a hidden case is named, never shown');
+  const jumpy = GOOD.replace('pay (?:now|today|immediately)', '(?:pay|bank|account|invoice)'); assert.match(await rules(jumpy.replace("{ title: 'plain invoice', input: { text: 'Invoice 12 for March hosting, due in 30 days.' }", "{ title: 'plain invoice', input: { text: 'Hello.' }").replace("'Thank you. Your payment was received.'", "'Thanks.'"), 'agent_invoice_check', exam), /false alarm/);
+  assert.match(await rules(GOOD.replace("description: 'The invoice text", "description: 'Some text"), 'agent_invoice_check', exam), /exactly the input given/);
+  for (const [x, re] of [[null, /no JSON/], [{ ...RAW_EXAM, input: { type: 'object', properties: {} } }, /JSON Schema/], [{ ...RAW_EXAM, input: { type: 'object', required: ['constructor'], properties: { constructor: {} } } }, /plainly named/], [{ ...RAW_EXAM, cases: RAW_EXAM.cases.slice(0, 7) }, /0 usable no_flags/], [{ ...RAW_EXAM, cases: RAW_EXAM.cases.map((c) => ({ ...c, input: { text: 'same' } })) }, /all different/], [{ ...RAW_EXAM, cases: RAW_EXAM.cases.map((c) => ({ ...c, input: { ...c.input, extra: 1 } })) }, /only the properties/]]) { const e = checkExam(x); assert.equal(e.ok, false); assert.match(e.reason, re); }
+  const p = prototypePrompt({ idea: { title: 't', problem: 'p' }, name: 'abc', hosts: [], exam }); assert.ok(p.includes(F[0])); for (const h of [...F.slice(2), ...N.slice(2)]) assert.ok(!p.includes(h), 'a hidden case never reaches the builder');
+  assert.match(EXAM_SYSTEM, /innocently/);
+});
+
 test('idea -> your yes -> build, failing test, retry -> checks -> your final yes -> merged and watched', async () => {
   const w = await world();
   assert.match((await scan(w)).reply, /^Lab experiment/);
@@ -273,18 +292,18 @@ test('idea -> your yes -> build, failing test, retry -> checks -> your final yes
   // First run: an unusable reply and a refused one are corrected in the same
   // run; the module then fails PG1's tests.
   const seen = [];
-  const first = await w.lab(['I would be happy to help!', '```js\n' + GOOD.replace('const MAX = 20000;', 'const MAX = process.env.MAX;') + '```', '```js\n' + WRONG + '```'], { seen });
-  assert.equal(first.stages.build.attempts.length, 3); assert.match(seen[1], /no module in a js code block/); assert.match(seen[2], /uses "process"/);
+  const first = await w.lab(['not json', EXAM, 'I would be happy to help!', '```js\n' + GOOD.replace('const MAX = 20000;', 'const MAX = process.env.MAX;') + '```', '```js\n' + WRONG + '```'], { seen });
+  assert.equal(first.stages.build.attempts.length, 3); assert.match(seen[1], /could not be used: it held no JSON object/); assert.match(seen[3], /no module in a js code block/); assert.match(seen[4], /uses "process"/);
   assert.equal(first.code.tests.passed, false); assert.match(first.code.tests.summary, /example "pressure" gave no_flags, expected flagged/);
   await w.tick(); t = await w.task(); assert.equal(t.status, 'lab_running'); assert.match(t.detail, /try 2 of 5; the last one failed/); assert.equal(w.gh.dispatches.length, 3, 'it tries again by itself');
-  assert.match(w.last().input.failure, /expected flagged/); assert.equal(w.last().input.previous_code.trim(), WRONG.trim());
+  assert.match(w.last().input.failure, /expected flagged/); assert.equal(w.last().input.previous_code.trim(), WRONG.trim()); assert.deepEqual(w.last().input.exam.cases.length, 14, 'the same exam');
   // Second run: fixed. GitHub's checks: ours green, Cloudflare's always red.
   const seen2 = []; const second = await w.lab(['```js\n' + GOOD + '```'], { pr: 501, seen: seen2 }); assert.match(seen2[0], /expected flagged/); assert.equal(second.code.tests.passed, true, second.code.tests.summary);
   await w.tick(); assert.equal((await w.task()).status, 'lab_running', 'no card while the checks have not run');
   w.gh.checks.set(501, [{ name: 'npm test', status: 'in_progress', conclusion: null }]); await w.sync(); await w.tick(); assert.equal((await w.task()).status, 'lab_running', 'no card while they run');
   w.gh.checks.set(501, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'success' }, { name: 'Workers Builds: pg1-ai-agent', status: 'completed', conclusion: 'failure' }, { name: '3D browser tests (city)', status: 'in_progress', conclusion: null }]);
   await w.sync(); await w.tick(); t = await w.task(); o = await w.idea();
-  assert.equal(t.status, 'needs_approval'); assert.equal(t.approval.action, 'code:merge'); assert.equal(t.pr_number, 501); assert.equal(w.pushes.length, 2); assert.match(w.pushes[1].body, /final approval/);
+  assert.equal(t.status, 'needs_approval'); assert.equal(t.approval.action, 'code:merge'); assert.match(t.approval.reason, /^Built and tested, and got 14 of 14 right on an exam another engine wrote:/); assert.equal(t.pr_number, 501); assert.equal(w.pushes.length, 2); assert.match(w.pushes[1].body, /final approval/);
   assert.equal((await w.db.query('select count(*)::int n from public.pending_actions')).rows[0].n, 0, 'one final card, not two'); assert.deepEqual(w.merges, [], 'nothing merges before the final yes');
   const fin = await w.decide(t.id, 'approve'); assert.equal(fin.ok, true); assert.deepEqual(w.merges, [501]); assert.equal((await w.task()).status, 'watching');
   assert.deepEqual((await w.db.query('select key from public.pg1_feature_flags')).rows, []);
@@ -292,13 +311,14 @@ test('idea -> your yes -> build, failing test, retry -> checks -> your final yes
 
 test('a prototype whose GitHub checks fail never reaches the final card', async () => {
   const w = await world(); await scan(w); await w.lab([JSON.stringify({ summary: 's', proposals: [IDEA] })]); await w.tick(); await w.decide((await w.task()).id, 'approve');
-  await w.lab(['```js\n' + GOOD + '```'], { pr: 502 }); w.gh.checks.set(502, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'failure' }]); await w.sync(); await w.tick();
+  await w.lab([EXAM, '```js\n' + GOOD + '```'], { pr: 502 }); w.gh.checks.set(502, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'failure' }]); await w.sync(); await w.tick();
   const t = await w.task(); assert.notEqual(t.status, 'needs_approval'); assert.equal(w.gh.dispatches.length, 3, 'built again with the reason'); assert.match(w.last().input.failure, /gate: evals/);
 });
 
 test('it gives up plainly after the limit, and the next idea can then be asked about', async () => {
   const w = await world(); await scan(w); await w.lab([JSON.stringify({ summary: 's', proposals: [IDEA] })]); await w.tick(); await w.decide((await w.task()).id, 'approve');
-  for (let i = 0; i < MAX_PROTOTYPE_ATTEMPTS; i++) { const r = await w.lab(['No.']); assert.equal(r.status, 'failed'); assert.equal(r.stages.build.attempts.length, MAX_BUILD_TRIES); await w.tick(); }
+  for (let i = 0; i < MAX_PROTOTYPE_ATTEMPTS; i++) { const r = await w.lab(i ? ['No.'] : [EXAM, 'No.']); assert.equal(r.status, 'failed'); assert.equal(r.stages.build.attempts.length, MAX_BUILD_TRIES); await w.tick(); }
+  assert.deepEqual([labVerdict({ prototype: { name: 'x' }, status: 'failed' }).ok, labVerdict({ status: 'failed' }).ok], [true, false], 'a failed try opens no self-healing pull request');
   const t = await w.task(); assert.equal(t.status, 'failed'); assert.match(t.detail, /could not be built in 5 tries/); assert.equal((await w.idea()).status, 'prototype_failed'); assert.equal(w.gh.dispatches.length, 1 + MAX_PROTOTYPE_ATTEMPTS); assert.match(w.pushes.at(-1).body, /Nothing was changed/);
   await w.tick(); assert.equal(w.gh.dispatches.length, 1 + MAX_PROTOTYPE_ATTEMPTS, 'it stops');
   // The operator may still ask again.

@@ -181,10 +181,10 @@ jobs:
           # A prototype is new files only: its rules and the list are tested
           # here, and the whole suite runs once, on the pull request, where the
           # gate waits for it.
-          if [ -n "$NEW" ]; then T="node --test tests/prototypes.test.mjs"; else T="npm test"; fi
+          if [ -n "$NEW" ]; then T="node --test --test-reporter=tap tests/prototypes.test.mjs"; else T="npm test"; fi
           $T >> "$RUNNER_TEMP/test.log" 2>&1
           code=$?
-          node -e 'const fs=require("fs");const log=fs.readFileSync(process.argv[1],"utf8");fs.writeFileSync(process.argv[2],JSON.stringify({passed:process.argv[3]==="0",summary:log.split("\n").filter(l=>/^# (tests|pass|fail|skipped)/.test(l)||/^not ok/.test(l)).slice(-40).join("\n")}))' "$RUNNER_TEMP/test.log" "$RUNNER_TEMP/test.json" "$code"
+          node -e 'const fs=require("fs");const log=fs.readFileSync(process.argv[1],"utf8");fs.writeFileSync(process.argv[2],JSON.stringify({passed:process.argv[3]==="0",summary:log.split("\n").filter(l=>/^# (tests|pass|fail|skipped|exam)/.test(l)||/^not ok/.test(l)).slice(-40).join("\n")}))' "$RUNNER_TEMP/test.log" "$RUNNER_TEMP/test.json" "$code"
       - uses: actions/upload-artifact@v4
         with:
           name: lab-test-${{ inputs.experiment_id }}

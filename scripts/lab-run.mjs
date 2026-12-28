@@ -45,7 +45,8 @@ export async function main(env = process.env, { fetchImpl = globalThis.fetch, ou
   // A run that did not end done fails the job, so the workflow run shows
   // red and self-healing picks it up (until 20 Oct this returned 0 either
   // way and every failed experiment ran green).
-  return result.status === 'done' ? 0 : 1;
+  // A prototype that could not be built is tried again by PG1 itself.
+  return result.status === 'done' || (result.prototype && result.status === 'failed') ? 0 : 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
