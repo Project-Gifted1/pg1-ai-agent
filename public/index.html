@@ -1505,10 +1505,9 @@
     .ps-stand { stroke: var(--border-strong); stroke-width: 4; stroke-linecap: round; }
     .ps-board { fill: var(--surface-1); stroke: var(--border-strong); stroke-width: 2.5; }
     .ps-shine { stroke: var(--tone); stroke-width: 2; stroke-linecap: round; opacity: .35; }
-    .ps-good, .ps-bad, .ps-info, .ps-flat { display: none; }
-    [data-tone="good"] .ps-good, [data-tone="bad"] .ps-bad, [data-tone="info"] .ps-info, [data-tone="bad"] .ps-flat { display: inline; }
+    .ps-flat { display: none; } [data-tone="bad"] .ps-flat { display: inline; }
     [data-tone="bad"] .ps-smile { display: none; }
-    .ps-box { fill: none; stroke: var(--border-strong); stroke-width: 1.8; stroke-linejoin: round; } .ps-text { stroke: var(--text-3); stroke-width: 4; stroke-linecap: round; opacity: .55; }
+    .ps-box { fill: none; stroke: var(--border-strong); stroke-width: 1.8; stroke-linejoin: round; } .ps-word { fill: var(--text-strong); font: 600 12px var(--font-sans); }
     .ps-yes, .ps-no { fill: none; stroke: var(--ok); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; } .ps-no { stroke: var(--danger); }
     .ps-tick, .ps-arc { fill: none; stroke: var(--tone); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
     [data-tone="bad"] .ps-tick, [data-tone="bad"] .ps-ring { stroke: var(--danger); }
@@ -1564,6 +1563,9 @@
     .message-bubble .report-card p { margin: 0; }
     .message-bubble .report-card .report-card-heading { margin-top: var(--sp-3); font-family: var(--font-sans); font-size: var(--fs-base); font-weight: 600; line-height: 1.35; color: var(--text-strong); }
     .message-bubble .report-card .report-card-text { margin-top: 6px; color: var(--text); }
+    .message-bubble .report-card .report-points { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: 6px; }
+    .message-bubble .report-card .report-points li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--sp-2); margin: 0; padding: 0; color: var(--text-2); } .report-points li::before { content: none; }
+    .report-points svg { width: 14px; height: 14px; margin-top: .28em; fill: none; stroke: var(--ok); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; } .report-points [data-ok="false"] svg { stroke: var(--danger); } .report-points b { font-weight: 600; color: var(--text); }
     .report-card-next { margin: var(--sp-3) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--border); display: grid; gap: 6px; }
     .report-card-next div { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--sp-2); }
     .report-card-next dt { color: var(--text-3); } .report-card-next dd { margin: 0; color: var(--text-2); }
@@ -3859,9 +3861,7 @@
       + '<path class="ps-floor" d="M0 156H320"/>'
       // board
       + '<path class="ps-stand" d="M176 126 166 156M276 126 286 156"/><rect class="ps-board" x="138" y="20" width="168" height="108" rx="9"/><path class="ps-shine" d="M148 30h148"/>'
-      + '<g class="ps-good"><g class="ps-row"><path class="ps-box" d="M156 42h11v11h-11z"/><path class="ps-yes" d="M158.5 47.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 47.5h52"/></g><g class="ps-row"><path class="ps-box" d="M156 61h11v11h-11z"/><path class="ps-yes" d="M158.5 66.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 66.5h38"/></g><g class="ps-row"><path class="ps-box" d="M156 80h11v11h-11z"/><path class="ps-yes" d="M158.5 85.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 85.5h58"/></g><g class="ps-row"><path class="ps-box" d="M156 99h11v11h-11z"/><path class="ps-yes" d="M158.5 104.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 104.5h44"/></g><circle class="ps-ring" cx="269" cy="76" r="22"/><path class="ps-tick" d="M259 77l7.5 7.500L280 69"/></g>'
-      + '<g class="ps-bad"><g class="ps-row"><path class="ps-box" d="M156 42h11v11h-11z"/><path class="ps-yes" d="M158.5 47.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 47.5h52"/></g><g class="ps-row"><path class="ps-box" d="M156 61h11v11h-11z"/><path class="ps-yes" d="M158.5 66.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 66.5h38"/></g><g class="ps-row"><path class="ps-box" d="M156 80h11v11h-11z"/><path class="ps-yes" d="M158.5 85.5l2.5 2.8 4.5-5.5"/><path class="ps-text" d="M175 85.5h58"/></g><g class="ps-row"><path class="ps-box" d="M156 99h11v11h-11z"/><path class="ps-no" d="M158.5 101.5l6 6M164.5 101.5l-6 6"/><path class="ps-text" d="M175 104.5h44"/></g><circle class="ps-ring" cx="269" cy="76" r="22"/><path class="ps-tick" d="M261 68l16 16M277 68l-16 16"/></g>'
-      + '<g class="ps-info"><path class="ps-flask" d="M178 48v18l-17 32a6 6 0 0 0 5.3 9h39.400a6 6 0 0 0 5.3-9L194 66V48z"/><path class="ps-fill" d="M170 81h32l9 17a6 6 0 0 1-5.3 9h-39.400a6 6 0 0 1-5.3-9z"/><path class="ps-lip" d="M174 47h24"/><circle class="ps-pop" cx="180" cy="92" r="3"/><circle class="ps-pop" cx="190" cy="96" r="2.3"/><circle class="ps-pop" cx="186" cy="88" r="2.6"/><g class="ps-loop"><path class="ps-arc" d="M253 72a17 17 0 0 1 30.5-10M287 74a17 17 0 0 1-30.5 10"/><path class="ps-tip" d="M286 53v11h-11zM254 93V82h11z"/></g></g>'
+      + '<!--board-->'
       // scientist
       + '<ellipse class="ps-shadow" cx="70" cy="158" rx="34" ry="4"/>'
       + '<g class="ps-body"><path class="ps-leg" d="M59 128v26M81 128v26"/><path class="ps-shoe" d="M50 156h12v-5h-8a4 4 0 0 0-4 5zM90 156H78v-5h8a4 4 0 0 1 4 5z"/>'
@@ -3876,6 +3876,19 @@
       + '<path class="ps-brow" d="M58.5 33.500q4-2 8 0M73.5 33.500q4-2 8 0"/><path class="ps-nose" d="M70 45v4.500l-2 1"/><path class="ps-mouth ps-smile" d="M64 55q6 5.5 12 0q-6 1.5-12 0z"/><path class="ps-mouth ps-flat" d="M65 57q5-2.5 10 0"/></g>'
       // front arm with the pointer
       + '<g class="ps-arm"><path class="ps-stick" d="M117 78 146 60"/><circle class="ps-dot" cx="146" cy="60" r="2.6"/><path class="ps-sleeve" d="M91 82 105 95l10-13"/><circle class="ps-skin" cx="116.5" cy="79" r="4.8"/></g></g></svg>';
+    // What is on the board: a tick or a cross and a short point for each thing
+    // that was really checked (the server's list; an older report has none and
+    // its result is the one point). A result still open shows the flask.
+    const PRESENTER_FLASK = '<g class="ps-info"><path class="ps-flask" d="M178 48v18l-17 32a6 6 0 0 0 5.3 9h39.400a6 6 0 0 0 5.3-9L194 66V48z"/><path class="ps-fill" d="M170 81h32l9 17a6 6 0 0 1-5.3 9h-39.400a6 6 0 0 1-5.3-9z"/><path class="ps-lip" d="M174 47h24"/><circle class="ps-pop" cx="180" cy="92" r="3"/><circle class="ps-pop" cx="190" cy="96" r="2.3"/><circle class="ps-pop" cx="186" cy="88" r="2.6"/><g class="ps-loop"><path class="ps-arc" d="M253 72a17 17 0 0 1 30.5-10M287 74a17 17 0 0 1-30.5 10"/><path class="ps-tip" d="M286 53v11h-11zM254 93V82h11z"/></g></g>';
+    const BOARD_ROWS = 4;
+    function presenterSvg(tone, points, chip) {
+      const rows = (points.length ? points : tone === 'info' ? [] : [{ label: chip, ok: tone === 'good' }]).slice(0, BOARD_ROWS);
+      if (!rows.length) return PRESENTER_SVG.replace('<!--board-->', PRESENTER_FLASK);
+      const top = 78 - rows.length * 11; // the rows sit in the middle of the board
+      const row = (p, i) => `<g class="ps-row" transform="translate(0 ${top + i * 22})"><path class="ps-box" d="M149 4.500h12v12h-12z"/><path class="${p.ok ? 'ps-yes' : 'ps-no'}" d="${p.ok ? 'M151.500 10.500l3 3.200 5-6.200' : 'M151.500 7l7 7M158.500 7l-7 7'}"/><text class="ps-word" x="168" y="14.500">${escapeHTML(String(p.label || '').slice(0, 18))}</text></g>`;
+      const stamp = tone === 'info' ? '' : `<circle class="ps-ring" cx="300" cy="25" r="13"/><path class="ps-tick" d="${tone === 'good' ? 'M294 25.500l4.500 4.500 7.500-8.500' : 'M295 20l10 10M305 20l-10 10'}"/>`;
+      return PRESENTER_SVG.replace('<!--board-->', rows.map(row).join('') + stamp);
+    }
     // A report as a card: what it is about, how it went, one plain sentence
     // and what (if anything) to do. Older reports have none and show their text.
     const REPORT_TONES = ['good', 'bad', 'info'];
@@ -3884,11 +3897,13 @@
       if (!entry || !entry.card.heading) return '';
       const c = entry.card; const t = (k) => escapeHTML(String(c[k] || ''));
       const tone = REPORT_TONES.includes(c.tone) ? c.tone : 'info';
+      const points = (Array.isArray(c.points) ? c.points : []).filter((p) => p && typeof p.label === 'string' && p.label).slice(0, BOARD_ROWS);
+      const list = points.map((p) => `<li data-ok="${p.ok === true}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${p.ok === true ? 'M3 8.500l3.500 3.500L13 4.500' : 'M4 4l8 8M12 4l-8 8'}"/></svg><span><span class="sr-only">${p.ok === true ? 'Passed: ' : 'Did not pass: '}</span><b>${escapeHTML(p.label)}</b>${p.means ? `: ${escapeHTML(String(p.means))}` : ''}</span></li>`).join('');
       // A lab run's stages, from the card the server built with it.
       const lab = labViewFromReport(r);
       const word = { done: 'done', current: 'current stage', todo: 'not reached', skipped: 'not used', failed: 'stopped here' };
       const steps = (lab && Array.isArray(lab.stages) ? lab.stages : []).filter((x) => x && Object.hasOwn(word, x.state) && x.state !== 'skipped').map((x) => `<li data-state="${x.state}"><span class="dot" aria-hidden="true"></span>${escapeHTML(String(x.name || ''))}<span class="sr-only">: ${word[x.state]}</span></li>`).join('');
-      return `<section class="report-card is-live" data-tone="${tone}" data-say="${t('say')}" aria-label="Report: ${t('heading')}, ${t('chip')}"><div class="report-stage">${PRESENTER_SVG}<button type="button" class="report-listen" onclick="reportListen(this)"><svg class="icon" aria-hidden="true"><use href="#i-speaker"/></svg><span>Listen</span></button></div><div class="report-card-body"><div class="report-card-top"><span class="report-card-kicker">${t('kicker')}</span><span class="report-card-chip">${t('chip')}</span></div><p class="report-card-heading">${t('heading')}</p><p class="report-card-text">${t('text')}</p>${steps ? `<ol class="lab-track" aria-label="Stage">${steps}</ol>` : ''}<dl class="report-card-next">${c.cost ? `<div><dt>Cost</dt><dd>${t('cost')}</dd></div>` : ''}<div><dt>Next</dt><dd>${t('next')}</dd></div></dl></div><div hidden>${markdownBlock(String(r.body || r.title || ''))}</div></section>`;
+      return `<section class="report-card is-live" data-tone="${tone}" data-say="${t('say')}" aria-label="Report: ${t('heading')}, ${t('chip')}"><div class="report-stage">${presenterSvg(tone, points, String(c.chip || ''))}<button type="button" class="report-listen" onclick="reportListen(this)"><svg class="icon" aria-hidden="true"><use href="#i-speaker"/></svg><span>Listen</span></button></div><div class="report-card-body"><div class="report-card-top"><span class="report-card-kicker">${t('kicker')}</span><span class="report-card-chip">${t('chip')}</span></div><p class="report-card-heading">${t('heading')}</p><p class="report-card-text">${t('text')}</p>${list ? `<ul class="report-points">${list}</ul>` : ''}${steps ? `<ol class="lab-track" aria-label="Stage">${steps}</ol>` : ''}<dl class="report-card-next">${c.cost ? `<div><dt>Cost</dt><dd>${t('cost')}</dd></div>` : ''}<div><dt>Next</dt><dd>${t('next')}</dd></div></dl></div><div hidden>${markdownBlock(String(r.body || r.title || ''))}</div></section>`;
     }
     function appendReport(r) {
       const chat = document.getElementById('chat-container');

@@ -468,7 +468,7 @@ test('reports: every type is a card in plain words with what to do next, and the
 
 test('the 28 Dec report that was wrong: Cloudflare\'s always-red build is not a failed check, and the name can be read', () => {
   const runs = [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'Workers Builds: pg1-ai-agent', status: 'completed', conclusion: 'failure' }];
-  assert.deepEqual(ciState(runs), { state: 'ci_success', failing: [] }); assert.equal(ciState([runs[1]]).state, 'open'); assert.equal(ciState([{ ...runs[0], conclusion: 'failure' }, runs[1]]).state, 'ci_failure');
+  assert.equal(ciState(runs).state, 'ci_success'); assert.deepEqual(ciState(runs).failing, []); assert.ok(!ciState(runs).passed.some((n) => /Workers Builds/.test(n))); assert.equal(ciState([runs[1]]).state, 'open'); assert.equal(ciState([{ ...runs[0], conclusion: 'failure' }, runs[1]]).state, 'ci_failure');
   assert.equal(fromGithubEvent('check_suite', { action: 'completed', repository: { full_name: REPO }, check_suite: { conclusion: 'failure', app: { name: 'Cloudflare Workers and Pages', slug: 'cloudflare-workers-and-pages' }, pull_requests: [{ number: 5 }] } }).items.length, 0);
   const r = composeReport({ target_type: 'pr', target_id: `${REPO}#487` }, { state: ciState(runs).state, info: { title: '[lab e2fd20c0] Prototype: check_mcp_server_security' } });
   assert.equal(r.body, '**Check MCP server security**\nNew tool · #487 · Checks passed\n\nEvery check that counts has passed.\n\n**Next**: Nothing yet. PG1 asks you on a card before it merges.');
