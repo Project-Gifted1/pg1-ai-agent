@@ -25,7 +25,7 @@ before(async () => {
   if (skip) return;
   const html = readFileSync(new URL('../../public/index.html', import.meta.url));
   server = http.createServer((q, r) => { if (q.url.split('?')[0] === '/') { r.writeHead(200, { 'content-type': 'text/html' }); r.end(html); } else { r.writeHead(404); r.end(); } });
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok)); browser = await chromium.launch({ executablePath: exe, args: ['--autoplay-policy=no-user-gesture-required'] });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok)); browser = await chromium.launch({ ...(process.env.PG1_CHROMIUM ? { executablePath: exe } : {}), args: ['--autoplay-policy=no-user-gesture-required'] });
 });
 after(async () => { if (browser) await browser.close(); if (server) server.close(); });
 async function open(reducedMotion) {
