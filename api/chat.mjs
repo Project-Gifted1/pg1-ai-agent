@@ -45,8 +45,10 @@ import { analyzeCameraFrame, cameraEventLine, cameraLogLine } from '../lib/camer
 import { ensureOpenRouterState } from '../lib/router/openrouterGuard.mjs';
 import { isKeysCommand, handleKeysCommand, keysStatus, quotaRows, quotaTable } from '../lib/keysStatus.mjs';
 import { getSupabaseCreds } from '../lib/supabase.mjs';
-import { TASKS, FAILURE, failureClass, budgetAllows, dailySpendCapUsd, spendCapAllows, withSpendAllowance, MEDIA_UNIT_USD, isSpendCapFailure, SPEND_CAP_CODE, isBillingFailure, geminiQuotaInfo, planRoute, classifyTask, dataClassFor, redactCustomerData, redactCustomerBlock, recordUsage, tripBreaker, textCache, cacheKey, cacheIdentity, cacheEnabled, callOpenAiCompat, estimateTokens, resolveKeys, CHAT_THROTTLE, withThrottleRetry, isFallbackFailure, mediaGeminiKeys, sharedLedger, spendSummary, utcDay } from '../lib/aiRouter.mjs';
+import { TASKS, FAILURE, failureClass, budgetAllows, dailySpendCapUsd, spendCapAllows, withSpendAllowance, MEDIA_UNIT_USD, isSpendCapFailure, SPEND_CAP_CODE, isBillingFailure, geminiQuotaInfo, planRoute, classifyTask, dataClassFor, redactCustomerData, redactCustomerBlock, recordUsage, tripBreaker, textCache, cacheKey, cacheIdentity, cacheEnabled, callOpenAiCompat, estimateTokens, resolveKeys, CHAT_THROTTLE, NO_THROTTLE_WAIT, isPaidProvider, withThrottleRetry, isFallbackFailure, mediaGeminiKeys, sharedLedger, spendSummary, utcDay } from '../lib/aiRouter.mjs';
 import { synthesizeSpeech, createRoutedSynth } from '../lib/ttsRouter.mjs';
+import { raceEngines, HEDGE_AFTER_MS } from '../lib/router/race.mjs';
+import { orderByHealth, loadEngineHealth, noteEngine } from '../lib/router/engineHealth.mjs';
 import { MEDIA_BUDGET_ACTION, isMediaBudgetAction, parseBudgetFlag, proposeMediaBudget, createPendingStore, cancelledReply } from '../lib/mediaBudget.mjs';
 import { cleanVideoPrompt, videoClipEstimate, dispatchVideoRender, isVideoCommand, isVideoRequest, parseVideoOptions, pollVideoJob, recheckVideoJob, startVideoJob, videoGoogleAsync, videoJobStatus, videoDailyBudget, videoDailyCap, videoEnabled, videoCostLine, videoFrameFallbackOn, videoNotStartedText, videoRenderingText, videoSpendToday, videoTiersText, usd, DEFAULT_START_FRAME_PROMPT, FOUR_K_NOTE, VIDEO_DISABLED_TEXT, VIDEO_ENGINE_LABEL, VIDEO_REFUSED_TEXT, VIDEO_TIER_LABELS } from '../lib/videoJobs.mjs';
 import { isFilmCommand, isFilmAction } from '../lib/film/text.mjs';
@@ -1374,6 +1376,11 @@ function chatRoundPlan(opts, toolOpts) {
   // as tools-off engines after the ones that can run them; with an image or
   // file on the round they are left out (they would answer without it).
   var plan = planRoute(task, { env: env, dataClass: dataClass, withTools: withTools, withMedia: !!(opts.mediaParts && opts.mediaParts.length), ledger: opts.ledger || null, requiresTool: !!(toolOpts && toolOpts.forceTool && toolOpts.toolsEnabled !== false) });
+  // FASTER CHAT (lib/router/engineHealth.mjs): on a plain round, engines that
+  // have only been failing go behind the other free ones. A round that needs
+  // checks, live search or an image keeps its order: the engine that can do
+  // those is worth asking first.
+  if (!withTools && !(opts.mediaParts && opts.mediaParts.length) && !wantsSearch(toolOpts)) plan = orderByHealth(plan);
   // A round with no functions, no images and no turns is answered from the
   // text cache when the operator sent the identical request in the TTL.
   // Only the operator's rounds are cached (opts.cacheIdentity, scoped into
@@ -1538,6 +1545,7 @@ function roundFailureText(failures) {
 
 function roundUsage(route, opts, candidate, result, fallbackIndex) {
   var u = result.usage || {};
+  if (candidate && !result.aborted) noteEngine(candidate.provider, !!(result.text || (result.calls && result.calls.length)));
   recordUsage({
     provider: candidate ? candidate.provider : 'unknown', model: result.model || (candidate && candidate.models[0]) || '', task: route.task, dataClass: route.dataClass,
     inputTokens: u.inputTokens != null ? u.inputTokens : estimateTokens(opts.sysInstruction + opts.promptText),
@@ -1603,7 +1611,10 @@ function engineShareMs(which, fallback) {
   return Number.isFinite(v) && v >= 1 && v <= 45000 ? v : fallback;
 }
 
-async function fetchCompatCore(candidate, opts) {
+// `live` ({ signal, onText }) streams the words out as they arrive; without it
+// (the JSON path) the whole text comes back at the end.
+async function fetchCompatCore(candidate, opts, live) {
+  var shown = '';
   var last = { text: null, status: null, error: 'no model configured' };
   var plan = compatModelPlan(candidate, opts);
   var maxOut = FREE_MAX_OUTPUT[candidate.provider] || 4096;
@@ -1626,7 +1637,10 @@ async function fetchCompatCore(candidate, opts) {
       continue;
     }
     if (fit.trimmed.length) console.log(`[pg1-fit] provider=${candidate.provider} model=${label} limit=${plan[i].maxInputTokens} tokens=${fit.inputTokens} trimmed=${fit.trimmed.join(',')} request_id=${opts.requestId || '-'}`);
-    var r = await callOpenAiCompat({ candidate: candidate, model: plan[i].entry, system: fit.system, prompt: fit.prompt, maxTokens: maxOut, fetchImpl: function (u, o) { return fetch(u, o); }, timeoutMs: Math.min(90000, remainingMs), firstTokenMs: Math.min(engineShareMs('FIRST_BYTE', 12000), remainingMs) });
+    var r = await callOpenAiCompat({ candidate: candidate, model: plan[i].entry, system: fit.system, prompt: fit.prompt, maxTokens: maxOut, fetchImpl: function (u, o) { return fetch(u, o); }, timeoutMs: Math.min(90000, remainingMs), firstTokenMs: Math.min(engineShareMs('FIRST_BYTE', 12000), remainingMs), ...(live ? { signal: live.signal, onDelta: function (t) { shown += t; live.onText(t); } } : {}) });
+    if (live && live.signal && live.signal.aborted && !r.ok) return { text: shown, error: 'Stopped by the client.', aborted: true, partial: !!shown };
+    // Words already on screen: this reply is cut off, never restarted by another model.
+    if (!r.ok && shown) return { text: shown, calls: [], provider: candidate.provider, model: r.model, status: r.status, error: `[${label}] ${r.detail || ''}`, partial: true };
     // QUOTA: what the engine's headers say about its limits, and a 429's
     // scope (Groq: "on tokens per minute (TPM): Limit 8000, Used 3769,
     // Requested 4525. Please try again in 1.9s").
@@ -1637,7 +1651,7 @@ async function fetchCompatCore(candidate, opts) {
       if (cooled) console.log(`[pg1-quota] provider=${candidate.provider} model=${label} scope=${cooled.scope}${cooled.metric ? ` metric=${cooled.metric}` : ''} cooling_until=${new Date(cooled.until).toISOString()}`);
       r.quotaScope = q.scope;
     }
-    if (r.ok) return { text: r.text, calls: [], provider: candidate.provider, model: r.model, usage: r.usage, error: null, trimmed: fit.trimmed };
+    if (r.ok) return { text: r.text, streamed: !!shown, calls: [], provider: candidate.provider, model: r.model, usage: r.usage, error: null, trimmed: fit.trimmed };
     if (r.status === 200 && /no text in the answer/.test(r.detail || '')) {
       var emptyCool = coolDown(candidate.provider, '*', { scope: 'minute', retryAfterMs: EMPTY_ANSWER_COOL_MS });
       if (emptyCool) console.log(`[pg1-quota] provider=${candidate.provider} model=* scope=empty_answer cooling_until=${new Date(emptyCool.until).toISOString()}`);
@@ -1819,8 +1833,11 @@ async function streamChatReply(stream, opts) {
       : { label: `Could not look at ${imagesLabel}`, result: 'reply failed', failed: true });
   };
   var streamedText = '';
+  var modelStartedAt = Date.now();
   var emitText = function (chunk) {
     closeVision(true);
+    // CHAT TIMING: times only, never the message (runtime log).
+    if (!streamedText) console.log(`[chat-timing] prep_ms=${modelStartedAt - opts.startTime} first_word_ms=${Date.now() - opts.startTime} request_id=${opts.requestId || '-'}`);
     // A later round's text starts a new paragraph after a first round's
     // lead-in ("Let me check that wallet.").
     if (streamedText && !/\s$/.test(streamedText) && hooks.newRound) replyScrubber.push('\n\n');
@@ -1889,40 +1906,71 @@ async function streamChatReply(stream, opts) {
       var errors = [];
       var core = '';
       var fallbacks = 0;
-      for (var ci = 0; ci < route.plan.length; ci++) {
-        var c = route.plan[ci];
-        var name = coreName(c);
-        if (ci > 0 && (Date.now() >= opts.deadlineTs - 1000 || (stream.signal && stream.signal.aborted))) break;
-        if (ci === 0) {
-          modelStep = `model${suffix}`;
-          stream.step(modelStep, opts.activeAction === 'CLAUDE_CHAT' || name !== 'main core' ? `${label} on the ${name}` : label);
-        } else if (name !== core) {
-          stream.stepDone(modelStep, { label: `${core.charAt(0).toUpperCase()}${core.slice(1)} unavailable`, result: `switching to the ${name}`, failed: true });
-          modelStep = `model${suffix}-fallback${fallbacks ? `-${fallbacks + 1}` : ''}`;
-          fallbacks++;
-          stream.step(modelStep, `${label} on the ${name}`);
+      // FASTER CHAT (lib/router/race.mjs): a round without checks or images
+      // doesn't wait on a quiet free engine: another free one starts beside
+      // it, and the first to write has the reply. A paid engine never starts
+      // beside another. A round with checks keeps one engine at a time.
+      var plainRound = !(toolOpts.tools && toolOpts.tools.length) && !turns.length && !(opts.mediaParts && opts.mediaParts.length);
+      var hedgeMs = engineShareMs('HEDGE', wantsSearch(toolOpts) ? 2 * HEDGE_AFTER_MS : HEDGE_AFTER_MS);
+      var isFree = function (i) { var x = route.plan[i]; return !!x && (!isPaidProvider(x.provider) || !!x.freeOnly); };
+      var won = await raceEngines({
+        items: route.plan,
+        signal: stream.signal,
+        hedgeMs: hedgeMs,
+        onText: hooks.onText,
+        mayStart: function (i) { return i === 0 || !(Date.now() >= opts.deadlineTs - 1000 || (stream.signal && stream.signal.aborted)); },
+        mayHedge: function (i) { return plainRound && isFree(i); },
+        onStart: function (i, how) {
+          var name = coreName(route.plan[i]);
+          if (i === 0) {
+            modelStep = `model${suffix}`;
+            stream.step(modelStep, opts.activeAction === 'CLAUDE_CHAT' || name !== 'main core' ? `${label} on the ${name}` : label);
+          } else if (name !== core) {
+            var coreTitle = `${core.charAt(0).toUpperCase()}${core.slice(1)}`;
+            stream.stepDone(modelStep, how.beside
+              ? { label: `${coreTitle} is slow`, result: `asking the ${name} too` }
+              : { label: `${coreTitle} unavailable`, result: `switching to the ${name}`, failed: true });
+            modelStep = `model${suffix}-fallback${fallbacks ? `-${fallbacks + 1}` : ''}`;
+            fallbacks++;
+            stream.step(modelStep, `${label} on the ${name}`);
+          }
+          core = name;
+        },
+        run: async function (c, i, live) {
+          var cand = candidateSearchOpts(c, toolOpts, opts);
+          var own = { ...hooks, signal: live.signal, onText: live.onText };
+          var r = await callWithPace(c, opts, function () {
+            return c.family === 'gemini'
+              ? streamGeminiCore(opts.promptText, sysInstruction, opts.mediaParts, [c.key], opts.deadlineTs, own, cand.toolOpts, c.models)
+              : c.family === 'anthropic'
+                ? streamAnthropicCore(opts.promptText, sysInstruction, opts.mediaParts, c.key, opts.deadlineTs, own, cand.toolOpts, c.models)
+                : fetchCompatCore(c, roundOpts, live);
+          // A rate-limited engine is not waited for while a free one is next.
+          }, plainRound && isFree(i + 1) ? NO_THROTTLE_WAIT : cand.state.wanted ? SEARCH_THROTTLE : null);
+          if (c.family === 'openai_compat' && r && r.text) {
+            r.toolsOff = true;
+            if (!r.streamed && !r.partial && !r.aborted) live.onText(r.text);
+          }
+          // The footer goes out after the reply (never spoken), once.
+          if (r && r.text && !r.partial && !r.aborted && searchFooterNeeded(c, cand.state, opts)) r.searchUnavailable = true;
+          return r;
+        },
+        onFail: function (i, r) {
+          var c = route.plan[i];
+          roundUsage(route, roundOpts, c, r, i);
+          tripBreaker(c.keyId, r.status, r.error, Date.now(), { scope: r.quotaScope, retryAfterMs: r.retryAfterMs });
+          errors.push({ provider: c.provider, status: r.status, error: r.error });
+          return roundFailureStops(route, c, r, route.plan[i + 1]);
+        },
+        // Quiet the whole time another engine took to answer: counted as a
+        // call that gave nothing, so an engine that keeps stalling loses its place.
+        onSlow: function (i, ms) {
+          if (ms >= hedgeMs) roundUsage(route, roundOpts, route.plan[i], { text: '', status: null, error: 'quiet' }, i);
         }
-        core = name;
-        var cand = candidateSearchOpts(c, toolOpts, opts);
-        result = await callWithPace(c, opts, function () {
-          return c.family === 'gemini'
-            ? streamGeminiCore(opts.promptText, sysInstruction, opts.mediaParts, [c.key], opts.deadlineTs, hooks, cand.toolOpts, c.models)
-            : c.family === 'anthropic'
-              ? streamAnthropicCore(opts.promptText, sysInstruction, opts.mediaParts, c.key, opts.deadlineTs, hooks, cand.toolOpts, c.models)
-              : fetchCompatCore(c, roundOpts);
-        }, cand.state.wanted ? SEARCH_THROTTLE : null);
-        if (c.family === 'openai_compat' && result.text) {
-          result.toolsOff = true;
-          hooks.onText(result.text);
-        }
-        // The footer goes out after the reply (never spoken), once.
-        if (result.text && !result.partial && !result.aborted && searchFooterNeeded(c, cand.state, opts)) result.searchUnavailable = true;
-        roundUsage(route, roundOpts, c, result, ci);
-        if (result.text || (result.calls && result.calls.length) || result.aborted || result.partial) break;
-        tripBreaker(c.keyId, result.status, result.error, Date.now(), { scope: result.quotaScope, retryAfterMs: result.retryAfterMs });
-        errors.push({ provider: c.provider, status: result.status, error: result.error });
-        if (roundFailureStops(route, c, result, route.plan[ci + 1])) break;
-      }
+      });
+      var ci = won ? won.index : 0;
+      result = won ? won.result : null;
+      if (result && (result.text || (result.calls && result.calls.length) || result.aborted || result.partial)) roundUsage(route, roundOpts, route.plan[ci], result, ci);
       if (!result) {
         modelStep = `model${suffix}`;
         stream.step(modelStep, label);
@@ -5018,7 +5066,9 @@ ${turnDirectives}${selfDirectiveText}${keyDirectiveText}${toolDirectiveText}${sp
     // last known list or the preference list is used meanwhile). Operator
     // only: nobody else's request ever reaches a free engine.
     if (isOperator) {
+      var healthReady = loadEngineHealth({ supUrl: supabaseUrl, supKey: supabaseKey, fetchImpl: function (u, o) { return globalThis.fetch(u, o); } }).catch(function () {});
       try { await ensureCatalogs({ env: process.env, keys: routerKeys, timeoutMs: 1500, log: function (line) { console.log(line); } }); } catch (e) { /* the preference lists stand */ }
+      await healthReady;
     }
 
     // AI ROUTER: the stored context this request loaded, for the privacy
