@@ -17,7 +17,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PLANS, TIERS, METERED_TOOLS, PAY_PER_CHECK_PRICE, PAY_PER_CHECK_USD, KEYS_URL, PRICING_URL,
-  isPaidChecksOn, periodFor, hourlyLimitFor, quotaFor, decide, planHeaders, METERED_DESCRIPTION_NOTE
+  isPaidChecksOn, periodFor, hourlyLimitFor, quotaFor, decide, planHeaders, METERED_DESCRIPTION_NOTE, freeKeyNote
 } from '../lib/plans.mjs';
 import { meterCheck, resolveCaller, MeterError, __clearKeyCacheForTests, __setDefaultKeyStoreForTests, meterFailureStats, __resetMeterFailureLogForTests } from '../lib/checkMeter.mjs';
 import { createMemoryKeyStore, createFreeKey, licenceAccount, hashApiKey, keyHint, generateApiKey, freeKeySubject, hashEmail } from '../lib/apiKeys.mjs';
@@ -174,13 +174,30 @@ test('a check that fails on bad input gives its use back', async (t) => {
   assert.deepEqual([...store.usage.values()], [0]);
 });
 
-test('switch off: no key keeps today\'s 60/hour and no daily cap; nothing is counted', async (t) => {
+test('switch off: no key keeps today\'s 60/hour and no daily cap; counted, never blocked', async (t) => {
   withSalt(t);
   resetAgentMessageRateLimit();
   const store = createMemoryKeyStore();
   for (let i = 0; i < 60; i++) await handleCheckAgentMessage(msg, ctx('198.51.100.13'), deps(store, OFF));
   await assert.rejects(() => handleCheckAgentMessage(msg, ctx('198.51.100.13'), deps(store, OFF)), (e) => e.code === 'rate_limited' && /limited to 60 calls\/hour/.test(e.message));
-  assert.equal(store.usage.size, 0, 'no counter is touched while off');
+  assert.deepEqual([...store.usage.values()], [60], 'one counter, and the refused call gave its use back');
+  assert.ok([...store.usage.keys()].every((k) => /^anon:[0-9a-f]+\|/.test(k) && !k.includes('198.51.100')), 'the address itself is never stored');
+});
+
+test('freeKeyNote: the 26th check, then every 10th; never at or under 25', () => {
+  const shown = []; for (let i = 0; i <= 60; i++) if (freeKeyNote(i)) shown.push(i);
+  assert.deepEqual(shown, [26, 36, 46, 56]);
+  for (const bad of [null, undefined, NaN, -1, '26']) assert.equal(freeKeyNote(bad), null);
+  const note = freeKeyNote(26);
+  assert.ok(note.includes(KEYS_URL) && /Nothing is blocked/.test(note) && /not part of this result/.test(note));
+  assert.doesNotMatch(note, SAFE); assert.doesNotMatch(note, PROVIDERS);
+});
+
+test('switch off: a store that is down serves the check, with no note', async (t) => {
+  withSalt(t); resetAgentMessageRateLimit(); __resetMeterFailureLogForTests();
+  const store = { ...createMemoryKeyStore(), takeUsage: async () => { throw new Error('down'); } };
+  const m = await meterCheck({ identifier: '198.51.100.77' }, deps(store, OFF).meterDeps);
+  assert.equal(m.note, undefined); assert.equal(m.hourly, 60); await m.refund();
 });
 
 test('free key: 500 a day (500/hour abuse limit); off: then treated as no key; on: then pay per check', async (t) => {
@@ -494,9 +511,19 @@ test('MCP, switch on: a free key gets 500 a day; other tools ignore it and keep 
 });
 
 test('MCP, switch off: no plan headers change the old answers; payment headers are ignored for these tools', async (t) => {
-  onEnv(t);
+  const { store } = onEnv(t);
   process.env.PG1_PAID_CHECKS = 'off';
-  for (let i = 0; i < 30; i++) assert.ok(!(await mcpCall('check_repo_trap', repo)).body.result.isError);
+  for (let i = 1; i <= 30; i++) {
+    const { result } = (await mcpCall('check_repo_trap', repo)).body;
+    assert.ok(!result.isError);
+    assert.equal(result.content.length, i === 26 ? 2 : 1, 'the free-key line is on the 26th check only');
+    const checked = JSON.parse(result.content[0].text);
+    assert.deepEqual(checked, result.structuredContent || checked);
+    assert.ok(!JSON.stringify(checked).includes('Note from PG1'), 'never inside the check result');
+  }
+  // A caller with a free key never sees it.
+  const { key } = await createFreeKey(store, { email: 'quiet@example.com' });
+  for (let i = 0; i < 27; i++) assert.equal((await mcpCall('check_repo_trap', repo, { 'x-api-key': key, 'x-forwarded-for': '203.0.113.51' })).body.result.content.length, 1);
   const r = await mcpCall('check_agent_message', msg, {}, { 'x402/payment': { x402Version: 2 } });
   assert.ok(!r.body.result.isError);
   assert.equal(r.body.result._meta && r.body.result._meta['x402/payment-response'], undefined, 'nobody is charged while off');

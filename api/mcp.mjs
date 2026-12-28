@@ -4131,7 +4131,7 @@ async function runMeteredCheck(toolName, stateMap, defaultMax, ctx, run, deps) {
     return run();
   }
   const meter = await meterCheck({ licenseKey: ctx.licenseKey, identifier: ctx.identifier, licensed: ctx.licensed, paid: ctx.paid }, deps.meterDeps || {});
-  if (ctx.meterOut) Object.assign(ctx.meterOut, { tier: meter.tier, headers: meter.headers, paid: !!meter.paid });
+  if (ctx.meterOut) Object.assign(ctx.meterOut, { tier: meter.tier, headers: meter.headers, paid: !!meter.paid, note: meter.note || null });
   try {
     enforceHourly(stateMap, toolName, ctx.identifier, false, meter.hourly);
   } catch (e) {
@@ -4744,6 +4744,9 @@ export default async function handler(req, res) {
         if (STRUCTURED_CONTENT_TOOLS.has(toolName)) {
           result.structuredContent = toolResult;
         }
+        // The free-key line (lib/plans.mjs freeKeyNote) is its own text block:
+        // the check's JSON and its schema stay exactly as they were.
+        if (meterOut.note) result.content.push({ type: 'text', text: meterOut.note });
         if (checkGate && checkGate.settle) {
           callTelemetry.paymentType = 'x402';
           const settlement = await settleAndRespondOnFailure(res, requestId, checkGate, pg1RequestId, callTelemetry, PAY_PER_CHECK_USD);
