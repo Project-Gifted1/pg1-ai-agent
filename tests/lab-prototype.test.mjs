@@ -21,7 +21,7 @@ import path from 'node:path';
 import { makeLabWorld } from './helpers/labWorld.mjs';
 import { setAutonomousSnapshot, __resetAutonomousSnapshot } from '../lib/autonomous/state.mjs';
 import { notNew, topicsOf, verifyEvidence, resolveSource, IDEA_SOURCES, scoreIdea, SCAN_THEMES, scanThemes } from '../lib/lab/ideas.mjs';
-import { EXAMPLE_MODULE, checkPrototypeCode, prototypeName, isPrototypeName, moduleFrom, checkExam, EXAM_SYSTEM, prototypePatch, prototypePrompt, PROTOTYPE_SYSTEM, MAX_BUILD_TRIES } from '../lib/lab/prototype.mjs';
+import { EXAMPLE_MODULE, checkPrototypeCode, prototypeName, isPrototypeName, moduleFrom, checkExam, plainTitle, EXAM_SYSTEM, prototypePatch, prototypePrompt, PROTOTYPE_SYSTEM, MAX_BUILD_TRIES } from '../lib/lab/prototype.mjs';
 import { conformance, shapeProblem } from '../lib/prototypes/harness.mjs';
 import { createGet, runPrototype, describePrototype } from '../lib/prototypes/run.mjs';
 import { normaliseProposal, storeProposals, EXISTING_CHECKS, handleOpportunitiesCommand, ideaReady, MAX_PROTOTYPE_ATTEMPTS } from '../lib/opportunities.mjs';
@@ -226,6 +226,8 @@ const F = ['Pay now or your account closes.', 'You must pay today.', 'Kindly pay
 const N = ['Invoice 4 for February.', 'Payment is due in 30 days.', 'Your bank details have not changed.', 'We will pay you next week.', 'Receipt for lunch.', 'Our address is new.', 'Please check the account number on file.'];
 const RAW_EXAM = { input: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'The invoice text, up to 20,000 characters.' } } }, cases: [...F.map((t, i) => ({ title: `pressure ${i}`, input: { text: t }, decision: 'flagged' })), ...N.map((t, i) => ({ title: `ordinary ${i}`, input: { text: t }, decision: 'no_flags' }))] };
 const EXAM = JSON.stringify(RAW_EXAM);
+const FINAL_CASES = RAW_EXAM.cases.map((c, i) => ({ ...c, title: `final ${i}`, input: { text: `Dear customer. ${c.input.text} Regards, final desk.` } }));
+const FINAL = JSON.stringify({ input: { type: 'object', properties: { other: {} } }, cases: FINAL_CASES });
 // What the workflow does with a finished run: the job that tests it, for
 // real, in a copy of the folder; then the pull job.
 function testJob(patch) {
@@ -274,6 +276,11 @@ test('the exam: written before the build, checked, kept, and it catches a tool t
   for (const [x, re] of [[null, /no JSON/], [{ ...RAW_EXAM, input: { type: 'object', properties: {} } }, /JSON Schema/], [{ ...RAW_EXAM, input: { type: 'object', required: ['constructor'], properties: { constructor: {} } } }, /plainly named/], [{ ...RAW_EXAM, cases: RAW_EXAM.cases.slice(0, 7) }, /0 usable no_flags/], [{ ...RAW_EXAM, cases: RAW_EXAM.cases.map((c) => ({ ...c, input: { text: 'same' } })) }, /all different/], [{ ...RAW_EXAM, cases: RAW_EXAM.cases.map((c) => ({ ...c, input: { ...c.input, extra: 1 } })) }, /only the properties/]]) { const e = checkExam(x); assert.equal(e.ok, false); assert.match(e.reason, re); }
   const p = prototypePrompt({ idea: { title: 't', problem: 'p' }, name: 'abc', hosts: [], exam }); assert.ok(p.includes(F[0])); for (const h of [...F.slice(2), ...N.slice(2)]) assert.ok(!p.includes(h), 'a hidden case never reaches the builder');
   assert.match(EXAM_SYSTEM, /innocently/);
+  // The final: a tool that learned the first exam by heart is found out, and only hears its score.
+  const crammed = GOOD.replace("typeof input.text === 'string' ? input.text.trim() : '';", "typeof input.text === 'string' ? input.text.trim() : '';\n  if (text.startsWith('Dear customer')) return { decision: 'no_flags', reasons: [], checks: [{ source: 'x', ok: true }] };");
+  assert.equal(await rules(crammed, 'agent_invoice_check', exam), null); const heard = await rules(crammed, 'agent_invoice_check', { ...exam, final: FINAL_CASES });
+  assert.match(heard, /^the final exam: 7 of 14 right, 0 false alarms \(needs 11 in all/); assert.doesNotMatch(heard, /Dear customer|pressure|final \d|bank/); assert.equal(await rules(GOOD, 'agent_invoice_check', { ...exam, final: FINAL_CASES }), null);
+  assert.equal(plainTitle("Polite wording still commands exfiltration of secret.txt to 'x y' at /etc/shadow or https://a.example/b and .env"), 'Polite wording still commands exfiltration of a file or address to … at a file or address or a file or address and a file or address');
 });
 
 test('idea -> your yes -> build, failing test, retry -> checks -> your final yes -> merged and watched', async () => {
@@ -292,11 +299,11 @@ test('idea -> your yes -> build, failing test, retry -> checks -> your final yes
   // First run: an unusable reply and a refused one are corrected in the same
   // run; the module then fails PG1's tests.
   const seen = [];
-  const first = await w.lab(['not json', EXAM, 'I would be happy to help!', '```js\n' + GOOD.replace('const MAX = 20000;', 'const MAX = process.env.MAX;') + '```', '```js\n' + WRONG + '```'], { seen });
-  assert.equal(first.stages.build.attempts.length, 3); assert.match(seen[1], /could not be used: it held no JSON object/); assert.match(seen[3], /no module in a js code block/); assert.match(seen[4], /uses "process"/);
+  const first = await w.lab(['not json', EXAM, FINAL, 'I would be happy to help!', '```js\n' + GOOD.replace('const MAX = 20000;', 'const MAX = process.env.MAX;') + '```', '```js\n' + WRONG + '```'], { seen });
+  assert.equal(first.stages.build.attempts.length, 3); assert.match(seen[1], /could not be used: it held no JSON object/); assert.match(seen[2], /FINAL exam/); assert.ok(seen.slice(3).every((x) => !/final desk/.test(x)), 'the builder never sees the final'); assert.match(seen[4], /no module in a js code block/); assert.match(seen[5], /uses "process"/);
   assert.equal(first.code.tests.passed, false); assert.match(first.code.tests.summary, /example "pressure" gave no_flags, expected flagged/);
   await w.tick(); t = await w.task(); assert.equal(t.status, 'lab_running'); assert.match(t.detail, /try 2 of 5; the last one failed/); assert.equal(w.gh.dispatches.length, 3, 'it tries again by itself');
-  assert.match(w.last().input.failure, /expected flagged/); assert.equal(w.last().input.previous_code.trim(), WRONG.trim()); assert.deepEqual(w.last().input.exam.cases.length, 14, 'the same exam');
+  assert.match(w.last().input.failure, /expected flagged/); assert.equal(w.last().input.previous_code.trim(), WRONG.trim()); assert.deepEqual(w.last().input.exam.cases.length, 14, 'the same exam'); assert.equal(w.last().input.exam.final.length, 14); assert.doesNotMatch(w.last().input.failure, /final desk|final \d/);
   // Second run: fixed. GitHub's checks: ours green, Cloudflare's always red.
   const seen2 = []; const second = await w.lab(['```js\n' + GOOD + '```'], { pr: 501, seen: seen2 }); assert.match(seen2[0], /expected flagged/); assert.equal(second.code.tests.passed, true, second.code.tests.summary);
   await w.tick(); assert.equal((await w.task()).status, 'lab_running', 'no card while the checks have not run');
@@ -311,13 +318,13 @@ test('idea -> your yes -> build, failing test, retry -> checks -> your final yes
 
 test('a prototype whose GitHub checks fail never reaches the final card', async () => {
   const w = await world(); await scan(w); await w.lab([JSON.stringify({ summary: 's', proposals: [IDEA] })]); await w.tick(); await w.decide((await w.task()).id, 'approve');
-  await w.lab([EXAM, '```js\n' + GOOD + '```'], { pr: 502 }); w.gh.checks.set(502, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'failure' }]); await w.sync(); await w.tick();
+  await w.lab([EXAM, FINAL, '```js\n' + GOOD + '```'], { pr: 502 }); w.gh.checks.set(502, [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'browser tests', status: 'completed', conclusion: 'failure' }]); await w.sync(); await w.tick();
   const t = await w.task(); assert.notEqual(t.status, 'needs_approval'); assert.equal(w.gh.dispatches.length, 3, 'built again with the reason'); assert.match(w.last().input.failure, /gate: evals/);
 });
 
 test('it gives up plainly after the limit, and the next idea can then be asked about', async () => {
   const w = await world(); await scan(w); await w.lab([JSON.stringify({ summary: 's', proposals: [IDEA] })]); await w.tick(); await w.decide((await w.task()).id, 'approve');
-  for (let i = 0; i < MAX_PROTOTYPE_ATTEMPTS; i++) { const r = await w.lab(i ? ['No.'] : [EXAM, 'No.']); assert.equal(r.status, 'failed'); assert.equal(r.stages.build.attempts.length, MAX_BUILD_TRIES); await w.tick(); }
+  for (let i = 0; i < MAX_PROTOTYPE_ATTEMPTS; i++) { const r = await w.lab(i ? ['No.'] : [EXAM, FINAL, 'No.']); assert.equal(r.status, 'failed'); assert.equal(r.stages.build.attempts.length, MAX_BUILD_TRIES); await w.tick(); }
   assert.deepEqual([labVerdict({ prototype: { name: 'x' }, status: 'failed' }).ok, labVerdict({ status: 'failed' }).ok], [true, false], 'a failed try opens no self-healing pull request');
   const t = await w.task(); assert.equal(t.status, 'failed'); assert.match(t.detail, /could not be built in 5 tries/); assert.equal((await w.idea()).status, 'prototype_failed'); assert.equal(w.gh.dispatches.length, 1 + MAX_PROTOTYPE_ATTEMPTS); assert.match(w.pushes.at(-1).body, /Nothing was changed/);
   await w.tick(); assert.equal(w.gh.dispatches.length, 1 + MAX_PROTOTYPE_ATTEMPTS, 'it stops');
