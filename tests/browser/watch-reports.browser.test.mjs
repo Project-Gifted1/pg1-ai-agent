@@ -117,7 +117,8 @@ test('watch reports: shown once in the chat with their buttons; the Start experi
   // The report arrives after sign-in, once.
   const report = page.locator('#chat-container .message-bubble.is-report');
   await report.waitFor();
-  assert.match(await report.innerText(), /PR #42 in Project-Gifted1\/pg1-ai-agent \(Fix the footer\) was merged\./);
+  assert.equal(await report.locator('.report-card').getAttribute('data-tone'), 'good');
+  assert.match(await report.locator('.report-card').innerText(), /Code change · #42[\s\S]*Merged[\s\S]*Fix the footer/i);
   const link = report.locator('a.pg1-action');
   assert.equal(await link.getAttribute('href'), `https://github.com/${REPO}/pull/42`);
   assert.equal(await link.getAttribute('target'), '_blank');

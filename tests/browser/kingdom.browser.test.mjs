@@ -65,7 +65,7 @@ const status = (page) => page.evaluate(() => window.kingdomUi.status());
 // can wait behind it (24 Nov: "an empty feed" timed out at 30 s while each
 // frame took ~0.65 s). Pausing draws nothing new: the last frame is captured.
 const holdCity = (page, on) => page.evaluate((v) => { const s = window.kingdomUi && window.kingdomUi.scene && window.kingdomUi.scene(); if (s && s.pause) s.pause(v); }, on).catch(() => {});
-const shot = async (page, name) => { mkdirSync(SHOTS_DIR, { recursive: true }); await holdCity(page, true); try { await page.screenshot({ path: join(SHOTS_DIR, name) }); } finally { await holdCity(page, false); } };
+const shot = async (page, name) => { mkdirSync(SHOTS_DIR, { recursive: true }); await holdCity(page, true); try { await page.screenshot({ path: join(SHOTS_DIR, name), timeout: 120000 }); } finally { await holdCity(page, false); } };
 const frames = (page, n, timeout = 120000) => page.waitForFunction((k) => Number(document.getElementById('kingdom-view').dataset.frames || 0) > k, n, { timeout, polling: 250 });
 // CI draws 3D in software (SwiftShader, no GPU) beside other browser test
 // files, so a frame there can take seconds. In CI the Kingdom tests run on
@@ -147,19 +147,19 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   await page.locator('#kingdom-screen').waitFor({ state: 'visible' });
 
   // The claim and the countries, from the start (the globe opening plays over the city).
-  await page.waitForFunction((txt) => document.getElementById('kingdom-badge').textContent === txt, BADGE.live, { timeout: 30000 });
+  await page.waitForFunction((txt) => document.getElementById('kingdom-badge').textContent === txt, BADGE.live, { timeout: 120000 });
   const N = await realN();
   assert.equal(Number(await page.locator('#kingdom-countries').getAttribute('data-n')), N, 'N matches the feed');
   // The fixture feed's counted events are probes and checks, not blocked attacks (lib/defenseFeed.mjs originsKind).
   assert.equal((await page.locator('#kingdom-countries-text').textContent()).replace(/\u00a0/g, ' '), `Probes and checks from ${N} countries · last 24 h`);
   const flagBox = await page.locator('#kingdom-flags').boundingBox();
   assert.ok(flagBox && flagBox.height >= 24, `flags ${flagBox && flagBox.height}px`);
-  await page.waitForFunction(() => document.getElementById('kingdom-globe-intro').dataset.shown, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById('kingdom-globe-intro').dataset.shown, null, { timeout: 120000 });
   assert.ok(Number(await page.locator('#kingdom-globe-intro').getAttribute('data-flag-px')) >= 24, 'globe flags at least 24 px');
   assert.equal(await page.locator('#kingdom-feed-title').textContent(), 'Last 24 hours · Real PG1 events — not a simulation');
   await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.renderer === 'webgl', null, { timeout: 90000 });
   await frames(page, 4);
-  await page.waitForFunction(() => document.getElementById('kingdom-globe-intro').hidden, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById('kingdom-globe-intro').hidden, null, { timeout: 120000 });
   if (IN_CI) assert.equal((await view(page)).tier, 'phone', 'CI runs the Phone tier');
   t.diagnostic(`412 px, ${(await view(page)).tier} tier: ${(await frameTime(page)).toFixed(0)} ms per frame`);
   await shot(page, 'kingdom-city-hero-412-test-fixture.png');
@@ -168,7 +168,7 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   let st = await status(page);
   assert.ok(st.replay.length > 0, 'the last real events of the day replay on open');
   assert.equal(st.live.length, 0);
-  await page.locator('#kingdom-caption').waitFor({ state: 'visible', timeout: 30000 });
+  await page.locator('#kingdom-caption').waitFor({ state: 'visible', timeout: 120000 });
   assert.match(await page.locator('#kingdom-caption .kd-cap-when').textContent(), /^Earlier today · \d\d:\d\d$/);
 
   // Fix 1: real per-caller hashes, no placeholder, no 402 on a free tool, "—" for no caller.
@@ -293,18 +293,18 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   // Record mode: the badge and the counter in frame; a 16:9 live clip, then a 30 s 9:16 replay to its end card.
   await page.click('#kingdom-record-btn');
   await page.click('#kingdom-record-go');
-  await page.waitForFunction(() => window.kingdomUi.status().recTexts.length > 0, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.kingdomUi.status().recTexts.length > 0, null, { timeout: 120000 });
   let texts = (await status(page)).recTexts.map((x) => x.replace(/\u00a0/g, " "));
   assert.ok(texts.includes(BADGE.live), texts.join(' | '));
   const nNow = Number(await page.locator('#kingdom-countries').getAttribute('data-n'));
   assert.ok(texts.some((x) => x.includes(`Probes and checks from ${nNow} countries`)), texts.join(' | '));
   await page.waitForTimeout(3000);
   await page.click('#kingdom-record-go');
-  await page.locator('#kingdom-record-file').waitFor({ state: 'visible', timeout: 30000 });
+  await page.locator('#kingdom-record-file').waitFor({ state: 'visible', timeout: 120000 });
   await page.selectOption('#kingdom-record-aspect', '9:16');
   await page.selectOption('#kingdom-record-mode', 'replay');
   await page.click('#kingdom-record-go');
-  await page.waitForFunction(() => /time-lapsed/.test(window.kingdomUi.status().recTexts.join('|')), null, { timeout: 30000 });
+  await page.waitForFunction(() => /time-lapsed/.test(window.kingdomUi.status().recTexts.join('|')), null, { timeout: 120000 });
   assert.equal(await page.locator('#kingdom-badge').textContent(), BADGE.replay);
   await page.waitForFunction(() => /not a simulation · Probes and checks from/.test(window.kingdomUi.status().recTexts.join('|')), null, { timeout: 60000, polling: 250 });
   texts = (await status(page)).recTexts.map((x) => x.replace(/\u00a0/g, " "));
@@ -312,18 +312,18 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   assert.ok(texts.includes("Visualised live from PG1's logs. Location = traffic origin (IP geolocation), not attacker identity."));
   assert.ok(texts.some((x) => /IP geolocation at the network edge/.test(x)));
   assert.ok(texts.includes(BADGE.replay), 'the badge stays in frame on the end card');
-  await page.locator('#kingdom-record-file').waitFor({ state: 'visible', timeout: 30000 });
+  await page.locator('#kingdom-record-file').waitFor({ state: 'visible', timeout: 120000 });
 
   // The feed disconnects: the badge says so and nothing new plays.
   control.down = true;
-  await page.waitForFunction((txt) => document.getElementById('kingdom-badge').textContent === txt, BADGE.paused, { timeout: 30000 });
+  await page.waitForFunction((txt) => document.getElementById('kingdom-badge').textContent === txt, BADGE.paused, { timeout: 120000 });
   assert.equal((await view(page)).feedPaused, 'yes');
   const liveBefore = (await status(page)).live.length;
   control.addTelemetry({ event_type: 'tool_call', endpoint: '/api/mcp', status: 'unknown_tool', caller_hash: h.f, country_code: 'BR' });
   await page.waitForTimeout(11000);
   assert.equal((await status(page)).live.length, liveBefore, 'no new animation while the feed is paused');
   control.down = false;
-  await page.waitForFunction((txt) => document.getElementById('kingdom-badge').textContent === txt, BADGE.live, { timeout: 30000 });
+  await page.waitForFunction((txt) => document.getElementById('kingdom-badge').textContent === txt, BADGE.live, { timeout: 120000 });
   assert.deepEqual(errors, []);
 });
 
@@ -418,7 +418,7 @@ test('reduced motion: a still 2D picture and the text feed; three.js never fetch
   const { page, errors } = await openPhonePage(browser, origin, { width: 412, height: 915, routeReplyFont, reducedMotion: 'reduce' });
   await page.locator('#kingdom-mini').waitFor({ state: 'visible', timeout: 20000 });
   await page.locator('#kingdom-mini').click();
-  await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.renderer === '2d', null, { timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.renderer === '2d', null, { timeout: 120000 });
   await page.waitForFunction(() => document.querySelectorAll('#kingdom-feed .kd-row').length > 0);
   assert.ok(!log.paths.some((p) => p.startsWith('/vendor/three/')));
   assert.equal(await page.locator('#kingdom-badge').textContent(), BADGE.live);

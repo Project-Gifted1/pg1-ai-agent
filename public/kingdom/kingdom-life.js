@@ -472,8 +472,10 @@ export function createLife(THREE, scene, world, settings) {
   // Modelled shop fronts (kingdom-shops.js) on the same tiers: round the
   // plaza's edge, the shopping centre, the shop parade and the podiums near the centre.
   const shops = detailed ? createShops(THREE, root, [...plazaArcade(PLAZA_R), ...facadeUnits((world.retail || []).filter((p) => p.kind || Math.hypot(p.x, p.z) < 460))]) : null;
-  const umbGeo = new THREE.ConeGeometry(0.55, 0.3, 8); umbGeo.translate(0, 2.05, 0);
-  const umbrellas = dyn(named(new THREE.InstancedMesh(umbGeo, std(0xffffff, { roughness: 0.6 }), nFig), 'umbrellas'));
+  // Medium on a phone: no flat disc closing the umbrella underneath (half its
+  // triangles); drawn from both sides, so it looks the same from the street.
+  const umbGeo = new THREE.ConeGeometry(0.55, 0.3, 8, 1, !!settings.leanCity); umbGeo.translate(0, 2.05, 0);
+  const umbrellas = dyn(named(new THREE.InstancedMesh(umbGeo, std(0xffffff, { roughness: 0.6, ...(settings.leanCity ? { side: THREE.DoubleSide } : {}) }), nFig), 'umbrellas'));
   for (let i = 0; i < nFig; i++) umbrellas.setColorAt(i, new THREE.Color(LIFE_COLOURS.umbrella[i % LIFE_COLOURS.umbrella.length]));
   root.add(umbrellas);
   const dogGeo = new THREE.BoxGeometry(0.22, 0.3, 0.6); dogGeo.translate(0, 0.3, 0);
