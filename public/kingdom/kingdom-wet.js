@@ -53,11 +53,12 @@ float pgPuddle(vec2 xz){ float n = pgN(xz / 9.0)${full ? ' * 0.65 + pgN(xz / 2.7
   };
 }
 
+export const WET_TILE_M = 220;
 export function createWetStreets(THREE, scene, { lamps = [], heads = null, maxHeads = 160, banks = [], texture = null, puddles = 'full' } = {}) {
   const group = new THREE.Group();
   group.name = 'wet-streets';
   // The glossy layer, in puddles.
-  const mat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.18, metalness: 0.0, transparent: true, opacity: 0, depthWrite: false });
+  const mat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.18, metalness: 0.0, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
   if (texture) { mat.normalMap = texture.normalMap; mat.roughnessMap = texture.roughnessMap; mat.normalScale = new THREE.Vector2(0.6, 0.6); }
   const pz = puddleShader(puddles);
   mat.onBeforeCompile = (sh) => {
@@ -72,8 +73,14 @@ export function createWetStreets(THREE, scene, { lamps = [], heads = null, maxHe
     const pos = []; const uvs = []; const nor = [];
     for (const b of banks) {
       const x0 = (b.x || 0) - b.width / 2; const x1 = (b.x || 0) + b.width / 2; const z0 = b.z - b.depth / 2; const z1 = b.z + b.depth / 2;
-      const q = [[x0, z1], [x1, z1], [x1, z0], [x0, z1], [x1, z0], [x0, z0]];
-      for (const [x, z] of q) { pos.push(x, 0.07, z); uvs.push(x / 24, z / 24); nor.push(0, 1, 0); }
+      // In tiles, never one 4 km quad: cut by the edge of the view, a quad that
+      // size loses its depth to rounding and half a street went dry, with a
+      // hard line across it that moved with the camera.
+      const nx = Math.ceil(b.width / WET_TILE_M); const nz = Math.ceil(b.depth / WET_TILE_M);
+      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+        const ax = x0 + (x1 - x0) * i / nx; const bx = x0 + (x1 - x0) * (i + 1) / nx; const az = z0 + (z1 - z0) * j / nz; const bz = z0 + (z1 - z0) * (j + 1) / nz;
+        for (const [x, z] of [[ax, bz], [bx, bz], [bx, az], [ax, bz], [bx, az], [ax, az]]) { pos.push(x, 0.07, z); uvs.push(x / 24, z / 24); nor.push(0, 1, 0); }
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));

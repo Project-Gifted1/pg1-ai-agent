@@ -150,6 +150,9 @@ export const EFFECT_LADDER = Object.freeze(['gtao', 'shadows', 'crowds', 'drones
 // with min = minRenderScale).
 export function createEffectLadder({ budgetMs = 1000 / 30, window = 30, rungs = EFFECT_LADDER, available = () => true, onStep = () => {} } = {}) {
   let level = 0; let n = 0; let sum = 0;
+  // A step restored and then given up again is not tried again so soon: each
+  // time it takes four times as many good windows, so nothing keeps blinking.
+  let need = 1; let good = 0; let restored = false;
   const usable = () => rungs.filter((r) => r === 'scale' || available(r));
   return {
     get level() { return level; },
@@ -164,8 +167,9 @@ export function createEffectLadder({ budgetMs = 1000 / 30, window = 30, rungs = 
       if (n < window) return level;
       const avg = sum / n; n = 0; sum = 0;
       const list = usable();
-      if (avg > budgetMs && list[level] !== 'scale') { onStep(list[level], false); level++; }
-      else if (avg < budgetMs * 0.6 && level > 0 && list[level] !== 'scale') { level--; onStep(list[level], true); }
+      if (avg > budgetMs && list[level] !== 'scale') { onStep(list[level], false); level++; good = 0; if (restored) { need = Math.min(64, need * 4); restored = false; } }
+      else if (avg < budgetMs * 0.6 && level > 0 && list[level] !== 'scale') { if (++good >= need) { good = 0; restored = true; level--; onStep(list[level], true); } }
+      else good = 0;
       return level;
     },
     // The render scale is back at 1: effects may come back.

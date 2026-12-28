@@ -31,6 +31,7 @@
 // the phone tiers, never none.
 
 import { RIVER, PLAZA_R, inRiver } from './kingdom-world.js';
+import { airlinerGeometry, helicopterGeometry, hullGeometry, taxiCabinGeometry, fleetMaterial } from './kingdom-vehicles.js';
 import { walkerGeometry, walkerMaterial, walkerAttributes, walkerLook, WALKER_RANGE, WALKER_CAP } from './kingdom-people.js';
 import { createShops, plazaArcade, facadeUnits } from './kingdom-shops.js';
 import { createTraffic, GRID, ROAD_W, STOP_BACK, JUNCTION_HALF, ZEBRA_IN, ZEBRA_W, signalFor, LANE_OFFSET } from './kingdom-traffic.js';
@@ -43,7 +44,7 @@ export const PHONE_WALKERS = 36;
 export const PHONE_WALKER_RANGE = 60;
 // The share of the city's people out of doors by the hour (Dublin): few in
 // the small hours, a morning and an evening peak, busy at lunch.
-const OUT = [[0, 0.22], [3, 0.08], [5.5, 0.15], [8, 0.95], [10, 0.7], [13, 1], [15, 0.8], [17.5, 1], [20, 0.75], [23, 0.35], [24, 0.22]];
+const OUT = [[0, 0.4], [3, 0.08], [5.5, 0.15], [8, 0.95], [10, 0.7], [13, 1], [15, 0.8], [17.5, 1], [20, 0.9], [23, 0.6], [24, 0.4]];
 export function peopleOut(hour) {
   const h = ((Number(hour) || 0) % 24 + 24) % 24;
   for (let i = 1; i < OUT.length; i++) if (h <= OUT[i][0]) { const [a, x] = OUT[i - 1]; const [b, y] = OUT[i]; return x + (y - x) * (h - a) / (b - a); }
@@ -51,10 +52,13 @@ export function peopleOut(hour) {
 }
 export const WINDOW_M = 130;   // half the stretch of street that follows the camera
 const JOBS = [['commuter', 0.4], ['shopper', 0.35], ['idler', 0.17], ['runner', 0.08]];
-export function citizen(r, alongX) {
+// near: a phone's citizens keep closer (half of them on the street looked at,
+// 85 m either way), so its smaller crowd still fills the view.
+export function citizen(r, alongX, near = false) {
+  const win = near ? 85 : WINDOW_M;
   let k = r(); let job = 'commuter'; for (const [n, w] of JOBS) { if (k < w) { job = n; break; } k -= w; }
   const v = job === 'runner' ? 2.7 + r() * 0.5 : job === 'commuter' ? 1.35 + r() * 0.35 : 0.8 + r() * 0.35;
-  return { street: true, alongX, job, block: Math.floor(r() * 3) - 1, side: r() < 0.5 ? -1 : 1, off: 1 + r() * 2, pos: r() * WINDOW_M * 2, dir: r() < 0.5 ? 1 : -1, v, share: r(), every: 28 + r() * 40, stop: job === 'shopper' ? 6 + r() * 9 : job === 'idler' ? 24 : 0, ph: r() * 60 };
+  return { street: true, alongX, job, win, block: near ? [0, 0, -1, 1][Math.floor(r() * 4)] : Math.floor(r() * 3) - 1, side: r() < 0.5 ? -1 : 1, off: 1 + r() * 2, pos: r() * win * 2, dir: r() < 0.5 ? 1 : -1, v, share: r(), every: 28 + r() * 40, stop: job === 'shopper' ? 6 + r() * 9 : job === 'idler' ? 24 : 0, ph: r() * 60 };
 }
 // Where a citizen is at time t. Pure: walking and pauses are worked out from
 // the clock, so nobody jumps when frames run slow.
@@ -64,7 +68,7 @@ export function citizenAt(p, t, hour, cx, cz) {
   const gone = (Math.floor(T / cyc) * walk + Math.min(f, walk)) * p.v * p.dir;
   const along = p.alongX ? cx : cz; const across = p.alongX ? cz + 40 : cx;
   const lane = (Math.round(across / GRID) + p.block) * GRID - (p.alongX ? 40 : 0) + p.side * (ROAD_W / 2 + p.off);
-  const span = WINDOW_M * 2; let u = p.pos + gone - along + WINDOW_M; u = ((u % span) + span) % span; const s = along - WINDOW_M + u;
+  const win = p.win || WINDOW_M; const span = win * 2; let u = p.pos + gone - along + win; u = ((u % span) + span) % span; const s = along - win + u;
   const x = p.alongX ? s : lane; const z = p.alongX ? lane : s;
   const on = Math.abs(z - RIVER.z) > RIVER.half + 3 && Math.abs(x) < 1700 && Math.abs(z) < 1700 && Math.hypot(x, z) > PLAZA_R;
   const walkRy = p.alongX ? (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (p.dir > 0 ? 0 : Math.PI);
@@ -116,13 +120,16 @@ export function personGeometry(THREE, { low = false } = {}) {
 // The clothes take the instance's colour, the skin the instance's aSkin tone
 // (personSkins); trousers and shoes keep their own.
 export function personSkins(THREE, n) { const a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(SKIN[(i * 7 + 3) % SKIN.length], i * 3); return new THREE.InstancedBufferAttribute(a, 3); }
-export function personMaterial(THREE) {
+// lamp ({ value }): the street lamps' light on them after dark (0 by day), so a
+// dark coat still reads against a dark street.
+export function personMaterial(THREE, lamp = null) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, vertexColors: true });
   m.onBeforeCompile = (sh) => {
+    if (lamp) { sh.uniforms.uLampOn = lamp; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLampOn;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.8 + 0.05) * vec3(1.0, 0.84, 0.62) * uLampOn;'); }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTint;\nattribute vec3 aSkin;')
       .replace('#include <color_vertex>', 'vColor = vec3(1.0);\n#ifdef USE_COLOR\n vColor *= color.xyz;\n#endif\n#ifdef USE_INSTANCING_COLOR\n if (aTint > 0.5 && aTint < 1.5) vColor *= instanceColor.xyz;\n#endif\n if (aTint > 1.5) vColor = aSkin;');
   };
-  m.customProgramCacheKey = () => 'pg1-person';
+  m.customProgramCacheKey = () => (lamp ? 'pg1-person-lamp' : 'pg1-person');
   return m;
 }
 
@@ -234,7 +241,7 @@ export function createLife(THREE, scene, world, settings) {
   const approaches = [];
   for (const j of juncs) for (const l of j.in) approaches.push({ j, l });
   const tlPoles = named(new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.15, 5, 6), std(0x2b2f36), approaches.length), 'traffic-light-poles');
-  const tlLights = named(new THREE.InstancedMesh(new THREE.SphereGeometry(0.35, 8, 6), basic(0xffffff), approaches.length), 'traffic-lights');
+  const tlLights = named(new THREE.InstancedMesh(phone ? new THREE.SphereGeometry(0.35, 5, 3) : new THREE.SphereGeometry(0.35, 8, 6), basic(0xffffff), approaches.length), 'traffic-lights');
   approaches.forEach(({ j, l }, i) => {
     // On the kerb at the stop line, to the left of the approaching lane.
     const s = l.stopAt; const x = l.from.x + l.dx * s + l.lx / LANE_OFFSET * (ROAD_W / 2 + 0.8); const z = l.from.z + l.dz * s + l.lz / LANE_OFFSET * (ROAD_W / 2 + 0.8);
@@ -329,11 +336,11 @@ export function createLife(THREE, scene, world, settings) {
     for (let k = -3; k <= 3; k++) cab.push(box(-0.505, 0.505, -0.25, 0.5, k * 0.14 - 0.012, k * 0.14 + 0.012, [0.9, 0.91, 0.92]));
     return { hull, cabin: vehicleGeo(cab) };
   })() : null;
-  const boatCabMat = std(0x2a4a68, { emissive: LIFE_COLOURS.cabin, emissiveIntensity: 0.8 });
-  const boatLit = { value: 0.3 };
+  const boatCabMat = std(0xffffff);
+  const boatLit = { value: 0.3 }; const boatFleet = { uTime: { value: 0 }, uLit: boatLit };
   if (boatGeos) { boatCabMat.color.setHex(0xffffff); boatCabMat.vertexColors = true; boatCabMat.emissive.setHex(0x000000); boatCabMat.onBeforeCompile = (sh) => { sh.uniforms.uLit = boatLit; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aGlow;\nvarying vec3 vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;'); sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow;\nuniform float uLit;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * uLit;'); }; boatCabMat.customProgramCacheKey = () => 'pg1-boat-cabin'; }
-  const boatHull = dyn(named(new THREE.InstancedMesh(boatGeos ? boatGeos.hull : new THREE.BoxGeometry(1, 2, 1), boatGeos ? std(0xffffff, { vertexColors: true, roughness: 0.35 }) : std(LIFE_COLOURS.boat), Math.max(1, boats.length)), 'water-taxis-and-ferries'));
-  const boatCabin = dyn(named(new THREE.InstancedMesh(boatGeos ? boatGeos.cabin : new THREE.BoxGeometry(1, 2, 1), boatCabMat, Math.max(1, boats.length)), 'boat-cabins'));
+  const boatHull = dyn(named(new THREE.InstancedMesh(boatGeos ? boatGeos.hull : hullGeometry(THREE, 1, 2, 1), boatGeos ? std(0xffffff, { vertexColors: true, roughness: 0.35 }) : std(LIFE_COLOURS.boat), Math.max(1, boats.length)), 'water-taxis-and-ferries'));
+  const boatCabin = dyn(named(new THREE.InstancedMesh(boatGeos ? boatGeos.cabin : taxiCabinGeometry(THREE), boatGeos ? boatCabMat : fleetMaterial(THREE, boatFleet), Math.max(1, boats.length)), 'boat-cabins'));
   const wakeGeo = new THREE.PlaneGeometry(10, 34); wakeGeo.rotateX(-Math.PI / 2); wakeGeo.translate(0, 0, -24);
   const wakes = dyn(named(new THREE.InstancedMesh(wakeGeo, wakeMat, Math.max(1, boats.length)), 'boat-wakes'));
   root.add(boatHull); root.add(boatCabin); root.add(wakes);
@@ -342,7 +349,7 @@ export function createLife(THREE, scene, world, settings) {
   const boatPoolMat = new THREE.MeshBasicMaterial({ map: softTex, color: 0xffd9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
   const boatPools = !phone && !settings.legacy && !settings.leanCity ? dyn(named(new THREE.InstancedMesh(boatPoolGeo, boatPoolMat, Math.max(1, boats.length)), 'boat-light-pools')) : null;
   if (boatPools) { boatPools.frustumCulled = false; root.add(boatPools); }
-  const moored = named(new THREE.InstancedMesh(new THREE.BoxGeometry(3.6, 1.6, 13), std(LIFE_COLOURS.boat, { roughness: 0.4 }), 4), 'moored-boats');
+  const moored = named(new THREE.InstancedMesh(hullGeometry(THREE, 3.6, 1.6, 13), std(LIFE_COLOURS.boat, { roughness: 0.4 }), 4), 'moored-boats');
   const pierX = 205; root.add(moored);
 
   // --- the sky: airliners on approach and departure over the skyline (one
@@ -350,9 +357,7 @@ export function createLife(THREE, scene, world, settings) {
   // river (not on a phone), birds at dusk, gulls, pigeons. Ambient: never an
   // event, never counted or captioned. Their lights (red left, green right,
   // a white tail strobe, landing lights at night) share one instanced mesh.
-  const merged = (parts) => { const gs = parts.map((g) => g.toNonIndexed()); const n = gs.reduce((a, g) => a + g.attributes.position.count, 0); const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0; for (const g of gs) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); } const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); return out; };
-  const box = (w, h, d, x = 0, y = 0, z = 0) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; };
-  const airlinerGeo = merged([box(4, 3.6, 38), box(36, 0.6, 6, 0, -0.6, 1), box(13, 0.4, 3.2, 0, 0.8, -16.5), box(0.5, 6, 4.5, 0, 3.6, -16.5), box(2.2, 2.2, 4, 7, -1.8, 2), box(2.2, 2.2, 4, -7, -1.8, 2)]);
+  const fleet = { uTime: { value: 0 }, uLit: { value: 0.3 } };
   // Straight flight lines across the view of the city (x east, z south,
   // metres): [from, to, speed m/s] give each airliner its heading, height
   // and speed (kingdom-flight.js airlinerLine): one straight, level line at
@@ -382,26 +387,25 @@ export function createLife(THREE, scene, world, settings) {
     return p;
   });
   const planeAt = (p) => airlinerAt(p);
-  const planeBody = named(new THREE.InstancedMesh(airlinerGeo, std(0xe4e8ec, { roughness: 0.35, emissive: 0x9aa3ad, emissiveIntensity: 0.3 }), planes.length), 'aircraft');
+  const planeBody = named(new THREE.InstancedMesh(airlinerGeometry(THREE, { fine: !phone }), fleetMaterial(THREE, fleet), planes.length), 'aircraft');
   // The helicopter's loop along the river, at least 30 m over the tallest roof under it.
   const heliPath = (a) => [Math.cos(a) * 468, 120 + Math.sin(a) * 80];
   let heliAlt = 160; if (world.obstacles && world.obstacles.topAt) for (let k = 0; k < 96; k++) { const [hx, hz] = heliPath((k / 96) * Math.PI * 2); heliAlt = Math.max(heliAlt, world.obstacles.topAt(hx, hz, 20) + 30); }
-  const heli = !phone && !settings.leanCity ? { a: 0, alt: heliAlt, v: 0.11 } : null;
-  const heliBody = heli ? named(new THREE.InstancedMesh(merged([box(3, 3, 9), box(0.8, 0.8, 9, 0, 0.6, -8), box(0.3, 2.4, 1.6, 0, 1.6, -12.4)]), std(0x2f4a6b, { roughness: 0.4, emissive: 0x1a2a3a, emissiveIntensity: 0.2 }), 1), 'helicopter') : null;
-  const heliRotor = heli ? named(new THREE.InstancedMesh(box(22, 0.15, 0.8), basic(0x9aa3ad, { transparent: true, opacity: 0.55 }), 2), 'helicopter-rotor') : null;
+  const heli = !settings.legacy ? { a: 0, alt: heliAlt, v: 0.11 } : null;
+  const heliBody = heli ? named(new THREE.InstancedMesh(helicopterGeometry(THREE, { fine: !phone }), fleetMaterial(THREE, fleet), 1), 'helicopter') : null;
   const LIGHTS_PER_PLANE = 5; // red, green, strobe, two landing lights
-  const nLights = planes.length * LIGHTS_PER_PLANE + (heli ? 3 : 0);
+  const nLights = planes.length * LIGHTS_PER_PLANE + (heli ? 1 : 0);
   const strobeMat = basic(0xffffff, { transparent: true, opacity: 1 });
   const strobes = named(new THREE.InstancedMesh(new THREE.SphereGeometry(1.6, 8, 6), strobeMat, nLights), 'aircraft-strobes');
   const lightCol = new THREE.Color();
-  for (let i = 0; i < nLights; i++) { const kind = i < planes.length * LIGHTS_PER_PLANE ? i % LIGHTS_PER_PLANE : (i - planes.length * LIGHTS_PER_PLANE); strobes.setColorAt(i, lightCol.setHex(kind === 0 ? 0xff6a20 : kind === 1 ? 0x30ff6a : kind === 2 ? 0xffffff : 0xfff3d6)); }
+  for (let i = 0; i < nLights; i++) { const kind = i < planes.length * LIGHTS_PER_PLANE ? i % LIGHTS_PER_PLANE : 2; strobes.setColorAt(i, lightCol.setHex(kind === 0 ? 0xff6a20 : kind === 1 ? 0x30ff6a : kind === 2 ? 0xffffff : 0xfff3d6)); }
   strobes.name = 'aircraft-lights';
-  root.add(planeBody); root.add(strobes); if (heli) { root.add(heliBody); root.add(heliRotor); }
+  root.add(planeBody); root.add(strobes); if (heli) root.add(heliBody);
   // They move far from where they started: never culled by stale bounds.
-  for (const m of [planeBody, strobes, heliBody, heliRotor]) if (m) m.frustumCulled = false;
+  for (const m of [planeBody, strobes, heliBody]) if (m) m.frustumCulled = false;
   // The lights of every boat on the river (not on a phone's lean city):
   // a white masthead, red on the left, green on the right; one mesh.
-  const boatLights = !phone && !settings.leanCity ? named(new THREE.InstancedMesh(new THREE.SphereGeometry(detailed ? 0.28 : 0.45, 8, 6), basic(0xffffff), Math.max(1, boats.length * 3)), 'boat-lights') : null;
+  const boatLights = !settings.legacy ? named(new THREE.InstancedMesh(settings.leanCity || phone ? new THREE.OctahedronGeometry(0.42, 0) : new THREE.SphereGeometry(detailed ? 0.28 : 0.45, 8, 6), basic(0xffffff), Math.max(1, boats.length * 3)), 'boat-lights') : null;
   if (boatLights) boatLights.frustumCulled = false;
   if (boatLights) { for (let i = 0; i < boats.length * 3; i++) boatLights.setColorAt(i, lightCol.setHex(i % 3 === 0 ? 0xfff3d6 : i % 3 === 1 ? 0xff6a20 : 0x30ff6a)); root.add(boatLights); }
   const nBirds = phone ? 24 : 60;
@@ -430,14 +434,15 @@ export function createLife(THREE, scene, world, settings) {
   // every street you look at is lived in, with no more figures drawn. Their
   // day: commuters (brisk, morning and evening), shoppers who stop at windows,
   // people waiting or chatting, runners; how many are out follows the hour.
-  const nWalk = Math.round(1100 * k);
+  const nWalk = Math.round(1100 * k * (phone && !settings.legacy ? 1.35 : 1));
   const people = [];
   for (let i = 0; i < nWalk; i++) {
-    const kind = r();
+    // A phone draws fewer people, so more of them are on the streets being looked at.
+    const kind = phone ? Math.min(0.99, r() * 1.9) : r();
     if (kind < 0.3) people.push({ ring: PLAZA_R - 2 - r() * 10, a: r() * Math.PI * 2, speed: (0.02 + r() * 0.02) * (r() < 0.5 ? 1 : -1) });
     else if (kind < 0.45) people.push({ bank: r() < 0.5 ? -1 : 1, pos: (r() - 0.5) * 1400, speed: (0.9 + r() * 0.6) * (r() < 0.5 ? 1 : -1) });
     else if (kind < 0.51) people.push({ bridge: true, pos: RIVER.z + (r() - 0.5) * 100, speed: (0.9 + r() * 0.5) * (r() < 0.5 ? 1 : -1), side: r() < 0.5 ? -9.2 : 9.2 });
-    else { const alongX = r() < 0.5; const lane = (Math.floor(r() * 11) - 5) * GRID + (alongX ? -40 : 0) + (r() < 0.5 ? -1 : 1) * (ROAD_W / 2 + 2); if (alongX && inRiver(lane)) { i--; continue; } people.push(citizen(r, alongX)); }
+    else { const alongX = r() < 0.5; const lane = (Math.floor(r() * 11) - 5) * GRID + (alongX ? -40 : 0) + (r() < 0.5 ? -1 : 1) * (ROAD_W / 2 + 2); if (alongX && inRiver(lane)) { i--; continue; } people.push(citizen(r, alongX, phone)); }
     // A friend or a partner walks beside some of them.
     if (people[people.length - 1].street && r() < 0.28) { people.push({ beside: people.length - 1 }); i++; }
   }
@@ -451,9 +456,10 @@ export function createLife(THREE, scene, world, settings) {
   const zebraPeds = traffic.peds;
   const nFig = people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length + 4;
   // Low-poly figures on Low and on a phone's Medium (settings.lowFigures).
+  const streetLamp = { value: 0 };
   const personGeo = personGeometry(THREE, { low: !!settings.legacy || !!settings.lowFigures });
   personGeo.setAttribute('aSkin', personSkins(THREE, nFig));
-  const figures = dyn(named(new THREE.InstancedMesh(personGeo, personMaterial(THREE), nFig), 'pedestrians'));
+  const figures = dyn(named(new THREE.InstancedMesh(personGeo, personMaterial(THREE, streetLamp), nFig), 'pedestrians'));
   for (let i = 0; i < nFig; i++) figures.setColorAt(i, new THREE.Color(LIFE_COLOURS.figure[i % LIFE_COLOURS.figure.length]));
   root.add(figures);
   // Near the camera, on the High, Cinematic and Showcase tiers only: the
@@ -464,7 +470,7 @@ export function createLife(THREE, scene, world, settings) {
   if (walkCap) {
     const wg = walkerGeometry(THREE); walkAttr = walkerAttributes(THREE, walkCap);
     wg.setAttribute('aWalk', walkAttr.walk); wg.setAttribute('aLegs', walkAttr.legs); wg.setAttribute('aSkin', walkAttr.skin); wg.setAttribute('aHair', walkAttr.hair);
-    walkers = dyn(named(new THREE.InstancedMesh(wg, walkerMaterial(THREE), walkCap), 'pedestrians-near'));
+    walkers = dyn(named(new THREE.InstancedMesh(wg, walkerMaterial(THREE, streetLamp), walkCap), 'pedestrians-near'));
     walkers.count = 0; walkers.frustumCulled = false; walkers.castShadow = true;
     walkers.setColorAt(0, new THREE.Color(0xffffff)); root.add(walkers);
   }
@@ -541,19 +547,25 @@ export function createLife(THREE, scene, world, settings) {
   const lampsN = Math.round(lampSpots.length * (phone ? 0.4 : 1));
   const lampPoles = named(new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.16, 8, 6), std(0x2b2f36), lampsN), 'street-lamp-posts');
   const lampHeadMat = basic(0x6a6252);
-  const lampHeads = named(new THREE.InstancedMesh(new THREE.SphereGeometry(0.45, 8, 6), lampHeadMat, lampsN), 'street-lamps');
+  const lampHeads = named(new THREE.InstancedMesh(phone ? new THREE.SphereGeometry(0.45, 5, 3) : new THREE.SphereGeometry(0.45, 8, 6), lampHeadMat, lampsN), 'street-lamps');
   const poolMat = new THREE.MeshBasicMaterial({ map: softTex, color: LIFE_COLOURS.lamp, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
   const pools = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(14, 14), poolMat, lampsN), 'street-light-pools');
   for (let i = 0; i < lampsN; i++) { const [x, z] = lampSpots[Math.floor(i * lampSpots.length / lampsN)]; set(lampPoles, i, x, 4, z); set(lampHeads, i, x, 8.1, z); set(pools, i, x - 2, 0.09, z, 0, 1, 1, 1, -Math.PI / 2); }
   root.add(lampPoles); root.add(lampHeads); root.add(pools);
-  const paveMat = std(0x7d8086, { roughness: 0.9 }); const kerbMat = std(0xa7aaaf, { roughness: 0.8 });
+  // Kerbs along the road's edge, block by block (the pavement itself is the
+  // world's 'sidewalks'; a second layer here fought with it and flickered).
+  const kerbMat = std(0xa7aaaf, { roughness: 0.8 });
   const segs = [];
-  for (let i = -5; i <= 5; i++) { for (const s of [-1, 1]) { const x = i * GRID + s * (ROAD_W / 2 + 1.75); segs.push(['ns', x, -840 + 0, RIVER.z - RIVER.half - 2]); segs.push(['ns', x, RIVER.z + RIVER.half + 2, 840]); const z = i * GRID - 40 + s * (ROAD_W / 2 + 1.75); if (!inRiver(z)) segs.push(['ew', z, -840, 840]); } }
-  const paveGeo = new THREE.PlaneGeometry(1, 1); paveGeo.rotateX(-Math.PI / 2);
-  const pave = named(new THREE.InstancedMesh(paveGeo, paveMat, segs.length), 'pavements');
-  const kerb = named(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.18, 0.25), kerbMat, segs.length), 'kerbs');
-  segs.forEach(([dir, c, a, b], i) => { const len = b - a; const mid = (a + b) / 2; if (dir === 'ns') { set(pave, i, c, 0.07, mid, 0, 3.5, 1, len); set(kerb, i, c - Math.sign(c || 1) * 0, 0.09, mid, Math.PI / 2, len, 1, 1); } else { set(pave, i, mid, 0.07, c, 0, len, 1, 3.5); set(kerb, i, mid, 0.09, c, 0, len, 1, 1); } });
-  root.add(pave); root.add(kerb);
+  { const R = ROAD_W / 2; const lines = []; for (let j = -8; j <= 7; j++) lines.push(j * GRID - 40);
+    for (let i = -5; i <= 5; i++) for (const s of [-1, 1]) {
+      for (let j = 0; j < lines.length - 1; j++) { const a = lines[j] + R; const b = lines[j + 1] - R; const bank0 = RIVER.z - RIVER.half - 2; const bank1 = RIVER.z + RIVER.half + 2;
+        for (const [p, q] of a < bank0 && b > bank1 ? [[a, bank0], [bank1, b]] : [[a > bank0 && a < bank1 ? bank1 : a, b > bank0 && b < bank1 ? bank0 : b]]) if (q - p > 2) segs.push(['ns', i * GRID + s * (R + 0.12), p, q]); }
+      const z = i * GRID - 40; if (!inRiver(z)) for (let j = -6; j < 6; j++) segs.push(['ew', z + s * (R + 0.12), j * GRID + R, (j + 1) * GRID - R]);
+    } }
+  const kerbGeo = (() => { const g = new THREE.BoxGeometry(1, 0.16, 0.24); const ix = Array.from(g.index.array); g.setIndex([...ix.slice(12, 18), ...ix.slice(24, 36)]); g.clearGroups(); return g; })(); // the top and the two long sides
+  const kerb = named(new THREE.InstancedMesh(kerbGeo, kerbMat, segs.length), 'kerbs');
+  segs.forEach(([dir, c, a, b], i) => { const len = b - a; const mid = (a + b) / 2; if (dir === 'ns') set(kerb, i, c, 0.06, mid, Math.PI / 2, len, 1, 1); else set(kerb, i, mid, 0.06, c, 0, len, 1, 1); });
+  root.add(kerb);
   // Zebras on every arm of every junction (where the pedestrian phase
   // crosses), and the stop lines behind them.
   const stripes = [];
@@ -624,7 +636,7 @@ export function createLife(THREE, scene, world, settings) {
       return boats.filter((b) => Math.abs(b.x - x) < spread * 3).length;
     },
     counts: () => ({ walkersNear: walkers ? walkers.count : 0, shopUnits: shops ? shops.count : 0, vehicles: traffic.vehicles.length, people: people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length, boats: traffic.boats.length, planes: planes.length, birds: nBirds, gulls: nGulls, cyclists: nBikes, trams: traffic.trams.length, overlaps: traffic.overlaps().length }),
-    update(dt, t, { dark = 0, dusk = 0, light = 1, hour = 19.5, wet = 0, rain = 0, wind = 0, external = [], cam = null } = {}) {
+    update(dt, t, { dark = 0, dusk = 0, light = 1, hour = 19.5, wet = 0, rain = 0, wind = 0, external = [], cam = null, look = null } = {}) {
       traffic.step(Math.min(dt, 0.1), { external });
       // Signal heads.
       let sigDirty = false;
@@ -677,10 +689,11 @@ export function createLife(THREE, scene, world, settings) {
       // Boats on the river, and moored ones rocking.
       boats.forEach((b, i) => {
         const sc = b.len / 18;
-        set(boatHull, i, b.x, -2.8, b.z, b.heading, b.wid, 1, b.len); set(boatCabin, i, b.x, -0.9, b.z, b.heading, b.wid * 0.8, 1, b.len * 0.42); set(wakes, i, b.x, -3.05, b.z, b.heading, sc, 1, sc * Math.min(1.2, 0.3 + b.v / 6));
+        const lift = Math.sin(t * 0.9 + i * 1.7) * 0.07;
+        set(boatHull, i, b.x, -2.8 + lift, b.z, b.heading, b.wid, 1, b.len); set(boatCabin, i, b.x, -0.9 + lift, b.z, b.heading, b.wid * 0.8, 1, b.len * 0.42); set(wakes, i, b.x, -3.05, b.z, b.heading, sc, 1, sc * Math.min(1.2, 0.3 + b.v / 6));
       });
       boatHull.instanceMatrix.needsUpdate = true; boatCabin.instanceMatrix.needsUpdate = true; wakes.instanceMatrix.needsUpdate = true;
-      if (boatGeos) boatLit.value = 0.2 + 0.75 * dark; else boatCabin.material.emissiveIntensity = 0.35 + 1.4 * dark;
+      boatLit.value = 0.2 + 0.75 * dark;
       if (boatPools) { boats.forEach((b, i) => set(boatPools, i, b.x, -3.0, b.z, b.heading, b.wid / 6, 1, b.len / 18)); boatPools.instanceMatrix.needsUpdate = true; boatPoolMat.opacity = 0.22 * Math.max(0, dark - 0.2); boatPools.visible = dark > 0.25; }
       if (boatLights) {
         // Bright enough to read as lamps, never a blob of glow (the Showcase's bloom starts above 1).
@@ -691,7 +704,7 @@ export function createLife(THREE, scene, world, settings) {
       for (let j = 0; j < 4; j++) set(moored, j, pierX + (j % 2 ? 11 : -11), -2.9 + Math.sin(t * 0.9 + j) * 0.12, RIVER.z - RIVER.half + 10 + Math.floor(j / 2) * 18, 0, 1, 1, 1, Math.sin(t * 0.7 + j * 2) * 0.03, Math.sin(t * 0.8 + j) * 0.05);
       moored.instanceMatrix.needsUpdate = true;
       // Airliners along their flight lines (looping), and the helicopter along the river.
-      const nightLights = dark > 0.35;
+      const nightLights = dark > 0.35; fleet.uTime.value = t % 3600; fleet.uLit.value = 0.25 + 0.75 * dark;
       planes.forEach((p, i) => {
         airlinerStep(p, dt);
         const q = planeAt(p); const s = Math.sin(q.heading); const c = Math.cos(q.heading);
@@ -704,11 +717,12 @@ export function createLife(THREE, scene, world, settings) {
         set(strobes, L + 3, q.x + s * 19 + c * 4, q.y - 1.5, q.z + c * 19 - s * 4, 0, land, land, land); set(strobes, L + 4, q.x + s * 19 - c * 4, q.y - 1.5, q.z + c * 19 + s * 4, 0, land, land, land);
       });
       if (heli) {
-        heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const hh = -heli.a + Math.PI;
-        set(heliBody, 0, hx, heli.alt, hz, hh); set(heliRotor, 0, hx, heli.alt + 2.6, hz, t * 25); set(heliRotor, 1, hx, heli.alt + 2.6, hz, t * 25 + Math.PI / 2);
-        const L = planes.length * LIGHTS_PER_PLANE; const blink = (t * 1.3) % 1 < 0.1 ? 1 : 0.0001;
-        set(strobes, L, hx, heli.alt - 1.8, hz, 0, blink, blink, blink); set(strobes, L + 1, hx, heli.alt + 1.5, hz, 0, 0.6, 0.6, 0.6); set(strobes, L + 2, hx, heli.alt - 1.5, hz, 0, 0.6, 0.6, 0.6);
-        heliBody.instanceMatrix.needsUpdate = true; heliRotor.instanceMatrix.needsUpdate = true;
+heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliPath(heli.a + 0.01);
+        // Nose along its path and a little down, leaning into the turn.
+        const hh = Math.atan2(nx - hx, nz - hz); const hy = heli.alt + Math.sin(t * 0.5) * 1.5;
+        dummy.position.set(hx, hy, hz); dummy.rotation.set(0.09, hh, -0.16 + Math.sin(t * 0.7) * 0.02, 'YXZ'); dummy.scale.set(1.25, 1.25, 1.25); dummy.updateMatrix(); heliBody.setMatrixAt(0, dummy.matrix); dummy.rotation.order = 'XYZ';
+        const blink = (t * 1.3) % 1 < 0.1 ? 0.6 : 0.0001; set(strobes, planes.length * LIGHTS_PER_PLANE, hx, hy - 2.4, hz, 0, blink, blink, blink);
+        heliBody.instanceMatrix.needsUpdate = true;
       }
       planeBody.instanceMatrix.needsUpdate = true; strobes.instanceMatrix.needsUpdate = true;
       // Birds at dusk; gulls over the river; pigeons on the roofs.
@@ -736,7 +750,7 @@ export function createLife(THREE, scene, world, settings) {
         const ph = (Math.abs(x) + Math.abs(z)) * (Math.PI / 0.75) + seed;
         const bob = Math.abs(Math.sin(ph)) * 0.045 * Math.max(0, stride);
         const umb = ((seed * 2654435761) >>> 0) / 4294967296 < umbShare;
-        if (walkers && stride >= 0 && cam && ni < walkCap && (x - cam.x) ** 2 + (z - cam.z) ** 2 < R2) {
+        if (walkers && stride >= 0 && cam && ni < walkCap * density && (x - cam.x) ** 2 + (z - cam.z) ** 2 < R2) {
           // Near: a detailed walker in place of the light figure.
           const lk = walkerLook(seed); const hgt = lk.height;
           set(walkers, ni, x, y + bob * 0.6, z, ry, lk.build, hgt, lk.build);
@@ -751,7 +765,10 @@ export function createLife(THREE, scene, world, settings) {
         }
         fi++;
       };
-      const out = peopleOut(hour); const cx = cam ? cam.x : 0; const cz = cam ? cam.z : 0;
+      streetLamp.value = 0.42 * dark;
+      // Round the place looked at, not the camera: from a drone's height the
+      // camera is over other streets, and the ones on screen stood empty.
+      const here = look || cam; const out = peopleOut(hour); const cx = here ? here.x : 0; const cz = here ? here.z : 0;
       people.forEach((p, i) => {
         let x; let z; let y = 0.05; let ry = 0;
         if (p.street || p.beside !== undefined) {
@@ -790,7 +807,7 @@ export function createLife(THREE, scene, world, settings) {
       figures.count = shown; umbrellas.count = shown; umbrellas.visible = umbShare > 0.01; dogs.visible = di > 0 && density >= 1;
       figures.instanceMatrix.needsUpdate = true; umbrellas.instanceMatrix.needsUpdate = true; dogs.instanceMatrix.needsUpdate = true;
       if (shops) shops.update(cam, hour >= 8 && hour < 21.5 ? 1 : 0.15, dark);
-      if (walkers) { walkers.count = density < 1 ? Math.floor(ni * density) : ni; walkers.instanceMatrix.needsUpdate = true; if (walkers.instanceColor) walkers.instanceColor.needsUpdate = true; for (const a of Object.values(walkAttr)) a.needsUpdate = true; }
+      if (walkers) { walkers.count = ni; walkers.instanceMatrix.needsUpdate = true; if (walkers.instanceColor) walkers.instanceColor.needsUpdate = true; for (const a of Object.values(walkAttr)) a.needsUpdate = true; }
       // Cyclists: ordered along their track, never through each other.
       for (const north of [true, false]) {
         const lane = bikes.filter((b) => (b.dir > 0) === north).sort((a, b) => (b.x - a.x) * (north ? 1 : -1));
