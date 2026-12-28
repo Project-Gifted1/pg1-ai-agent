@@ -284,12 +284,12 @@ for (const theme of ['dark', 'light']) {
     await page.waitForTimeout(300);
     await msg.screenshot({ path: join(SHOTS_DIR, `lab-list-412-${theme}.png`), animations: 'allow' });
     await page.setViewportSize({ width: 412, height: 915 });
-    // A watch report for lab 33333333 arrives later: its (server-built) card
-    // replaces the earlier one, so the lab is still on screen once.
+    // A watch report for lab 33333333 arrives later: the scientist's report
+    // card, with the lab's stages in it and no second lab card.
     await page.evaluate(async () => { await fetch('/api/test-release-report', { method: 'POST' }); await pollReports(); });
-    await page.locator('#chat-container .message-bubble.is-report .lab-card').waitFor({ timeout: 20000 });
+    await page.locator('#chat-container .message-bubble.is-report .report-card').waitFor({ timeout: 20000 });
     assert.equal(await page.locator('#chat-container .lab-card[data-lab-id="33333333"]').count(), 1);
-    assert.equal(await page.locator('#chat-container .message-bubble.is-report .lab-card[data-lab-id="33333333"]').count(), 1);
+    assert.equal(await page.locator('#chat-container .message-bubble.is-report .lab-card').count(), 0);
     assert.equal((await onScreen()).length, ids.length);
     // Tapping a card's Report button runs that lab's report.
     await page.locator('#chat-container .lab-card[data-lab-id="55555555"] .pg1-action').click();
@@ -355,14 +355,15 @@ for (const theme of ['dark', 'light']) {
   });
 }
 
-test('a lab watch report carries the lab card', { skip, timeout: 120000 }, async (t) => {
+test('a lab watch report is the scientist\'s card, with the lab\'s stages and its cost', { skip, timeout: 120000 }, async (t) => {
   const { page, problems } = await openPage(t, { report: true });
-  const card = page.locator('#chat-container .message-bubble.is-report .lab-card');
+  const card = page.locator('#chat-container .message-bubble.is-report .report-card');
   await card.waitFor({ timeout: 20000 });
-  assert.equal(await card.getAttribute('data-pose'), 'done');
+  assert.equal(await card.getAttribute('data-tone'), 'good');
   assert.deepEqual(await card.locator('.lab-track li').evaluateAll((els) => els.map((e) => e.dataset.state)), ['done', 'done', 'done', 'done'], 'done: every stage a code experiment requires passed');
-  assert.equal(await card.locator('.lab-card-goal').innerText(), REPORT_EXP.goal, 'the server\'s card keeps the title');
-  assert.match(await card.locator('figcaption').innerText(), /\$1\.12\s+of \$2\.00/);
+  assert.equal(await card.locator('.report-card-heading').innerText(), REPORT_EXP.goal, 'the server\'s card keeps the title');
+  assert.match(await card.locator('.report-card-next').innerText(), /\$1\.12 of its \$2\.00 budget/);
+  assert.equal(await card.locator('.report-listen').count(), 1);
   assert.deepEqual(problems, []);
 });
 

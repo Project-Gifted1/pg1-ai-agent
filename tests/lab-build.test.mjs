@@ -243,7 +243,7 @@ test('the opportunity scan: its title is filled and its report keeps every propo
   const { composeReport } = await import('../lib/watches/report.mjs');
   const rep = composeReport({ target_type: 'lab', target_id: '83c7d665-0000-0000-0000-000000000000' }, { state: 'done', info: { exp: { id: '83c7d665-0000-0000-0000-000000000000', kind: 'research', goal: 'Weekly opportunity scan: from this week\'s usage signals and the market, propose 1-3 new tools agents would pay for', status: 'done', spent_usd: 0, budget_usd: 2, result: r } } });
   assert.ok(!/propose \)/.test(rep.body), rep.body);
-  assert.match(rep.body, /\(research: Opportunity scan: check_mcp_server_reputation, review_shell_command\)/);
+  assert.match(rep.body, /^\*\*Opportunity scan: check_mcp_server_reputation, review_shell_command\*\*/);
 });
 
 test('"Next step" after a failure says what a retry would change, or why it would fail the same way', () => {
