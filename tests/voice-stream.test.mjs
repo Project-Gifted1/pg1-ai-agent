@@ -838,7 +838,7 @@ test('waveform: one-shot speech (Read aloud, or the fallback) shows it on that r
   audio.ended = true;
   listeners.ended();
   assert.equal(bubble.querySelector('.voice-wave'), null);
-  assert.match(extractFunction('speakBubble'), /speakMessage\(text, el\.closest\('\.message-bubble'\)\)/);
+  assert.match(extractFunction('speakBubble'), /const bubble = el\.closest\('\.message-bubble'\);[\s\S]*speakMessage\(card\.dataset\.say, bubble\);\s*return speakMessage\(bubble\.querySelector\('\.message-text'\)\.innerText, bubble\);/);
   assert.match(extractFunction('speakMessage'), /voiceBubble = bubble \|\| null;\s*playAudioResult\(data\);/);
 });
 
