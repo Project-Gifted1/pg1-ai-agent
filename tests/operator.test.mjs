@@ -147,7 +147,7 @@ test('weekly report from fixtures: trend, unserved demand real vs probe, funnel,
   assert.match(b.markdown, /code: Fix check_wallet_age — done, gate passed/);
   assert.match(b.markdown, /Token risk — proposed, price 0\.05 USD \(1\.5x cost met\)/);
   const f = weeklyFindings(data);
-  assert.deepEqual(f.map((x) => x.kind).sort(), ['listing', 'new', 'new', 'new', 'pricing', 'pricing']);
+  assert.deepEqual(f.map((x) => x.kind).sort(), ['listing', 'new', 'new', 'new', 'pricing'], 'a proposed tool is no longer a price to approve');
   assert.deepEqual(f.find((x) => x.key === 'new:tool:get_token_risk').evidence, { requested_tool: 'get_token_risk', real: 4, probe: 2, window: '7d' });
 });
 

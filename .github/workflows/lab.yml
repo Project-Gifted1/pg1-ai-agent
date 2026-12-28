@@ -15,9 +15,9 @@ name: PG1 lab
 #
 # A draft PR opened with the built-in token does NOT trigger the Tests
 # workflow (GitHub never starts workflows for the built-in token's pushes
-# and PRs). The promotion gate then finds no "npm test" check on the PR head
-# and fails closed ("CI none") until the operator starts CI themselves:
-# close and reopen the draft PR, or push a commit to lab/<id>.
+# and PRs), so the pull job starts it itself on the lab branch
+# (workflow_dispatch). Without it the promotion gate finds no "npm test"
+# check on the PR head and fails closed ("CI none").
 #
 # Three jobs on three fresh runners, and the notice:
 #   experiment  model calls only (POSTs to model APIs; research GETs public
@@ -149,7 +149,7 @@ jobs:
     needs: experiment
     if: inputs.kind == 'code'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -164,13 +164,25 @@ jobs:
           name: lab-result-${{ inputs.experiment_id }}
           path: lab-out
       - name: Apply the proposed change and run the tests (no secrets, network blocked)
-        timeout-minutes: 15
+        # The whole suite takes about half an hour (28 Dec 2026).
+        timeout-minutes: 45
         env:
           NODE_OPTIONS: --import=./tests/ci/no-network.mjs
         run: |
           set +e
           if [ ! -f lab-out/patch.json ]; then echo '{"passed":false,"summary":"no patch"}' > "$RUNNER_TEMP/test.json"; exit 0; fi
-          node scripts/lab-apply.mjs lab-out/patch.json > "$RUNNER_TEMP/test.log" 2>&1 && npm test >> "$RUNNER_TEMP/test.log" 2>&1
+          node scripts/lab-apply.mjs lab-out/patch.json > "$RUNNER_TEMP/test.log" 2>&1 || { echo '{"passed":false,"summary":"the change could not be applied"}' > "$RUNNER_TEMP/test.json"; exit 0; }
+          # A prototype's own rules first: they take seconds, and what they
+          # say goes back to the next try word for word.
+          NEW=$(git ls-files --others --exclude-standard 'tests/prototype-*.test.mjs')
+          if [ -n "$NEW" ] && ! timeout 120 node --test --test-reporter=tap $NEW > "$RUNNER_TEMP/proto.log" 2>&1; then
+            node scripts/lab-test-summary.mjs "$RUNNER_TEMP/proto.log" "$RUNNER_TEMP/test.json"; exit 0
+          fi
+          # A prototype is new files only: its rules and the list are tested
+          # here, and the whole suite runs once, on the pull request, where the
+          # gate waits for it.
+          if [ -n "$NEW" ]; then T="node --test tests/prototypes.test.mjs"; else T="npm test"; fi
+          $T >> "$RUNNER_TEMP/test.log" 2>&1
           code=$?
           node -e 'const fs=require("fs");const log=fs.readFileSync(process.argv[1],"utf8");fs.writeFileSync(process.argv[2],JSON.stringify({passed:process.argv[3]==="0",summary:log.split("\n").filter(l=>/^# (tests|pass|fail|skipped)/.test(l)||/^not ok/.test(l)).slice(-40).join("\n")}))' "$RUNNER_TEMP/test.log" "$RUNNER_TEMP/test.json" "$code"
       - uses: actions/upload-artifact@v4
@@ -190,6 +202,9 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # To start the Tests workflow on the lab branch (workflow_dispatch is
+      # the one thing GitHub lets the built-in token start).
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -209,6 +224,7 @@ jobs:
         env:
           PG1_LAB_GITHUB_TOKEN: ${{ secrets.PG1_LAB_GITHUB_TOKEN || github.token }}
           PG1_LAB_PR_TOKEN: ${{ secrets.PG1_LAB_GITHUB_TOKEN != '' && 'lab' || 'builtin' }}
+          PG1_LAB_CI_TOKEN: ${{ github.token }}
         run: |
           if [ -f lab-out/patch.json ]; then node scripts/lab-pr.mjs; fi
       - uses: actions/upload-artifact@v4

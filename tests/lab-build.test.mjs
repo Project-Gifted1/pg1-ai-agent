@@ -231,11 +231,11 @@ test('the spec check: an unknown method\'s -32601 is correct behaviour; server/d
 
 test('the opportunity scan: its title is filled and its report keeps every proposal in full', async () => {
   const problem = `AI agents dynamically discovering MCP endpoints risk connecting to rogue servers ${'that deliver prompt injection payloads, '.repeat(20)}end.`;
-  const scan = { proposals: [{ title: 'check_mcp_server_reputation', problem, target_agents: 'MCP agents', data_sources: [{ name: 'PG1 telemetry', licence_status: 'own_data' }], price_usd: 0.005, run_cost_per_call_usd: 0.002, build_cost_usd: 600, risks: 'rotation' }, { title: 'verify_agent_card_authenticity', problem: 'Spoofed cards.', price_usd: 0.003, run_cost_per_call_usd: 0.001 }], summary: 'We propose `check_mcp_server_reputation` and `verify_agent_card_authenticity`.' };
+  const scan = { proposals: [{ title: 'check_mcp_server_reputation', problem, evidence: [], target_agents: 'MCP agents', data_sources: [{ name: 'PG1 telemetry', licence_status: 'own_data' }], price_usd: 0.005, run_cost_per_call_usd: 0.002, build_cost_usd: 600, risks: 'rotation' }, { title: 'review_shell_command', problem: 'Dangerous commands.', price_usd: 0.003, run_cost_per_call_usd: 0.001 }], summary: 'We propose `check_mcp_server_reputation` and `review_shell_command`.' };
   const { fetchImpl } = engines(async () => ({ text: JSON.stringify(scan) }));
   const r = await runExperiment({ id: '83c7d665-0000-0000-0000-000000000000', kind: 'research', goal: 'Weekly opportunity scan: from this week\'s usage signals and the market, propose 1-3 new tools agents would pay for', input: { task: 'opportunities', signals: {} }, env: FREE_ENV, budgetUsd: 2, fetchImpl, lookup });
   assert.equal(r.status, 'done', r.error);
-  assert.equal(r.title, 'Opportunity scan: check_mcp_server_reputation, verify_agent_card_authenticity');
+  assert.equal(r.title, 'Opportunity scan: check_mcp_server_reputation, review_shell_command');
   assert.ok(r.report_markdown.includes(problem), 'the problem in full');
   assert.match(r.report_markdown, /### 1\. check_mcp_server_reputation\n/);
   assert.match(r.report_markdown, /- Data sources:\n {2}- PG1 telemetry: own_data/);
@@ -243,7 +243,7 @@ test('the opportunity scan: its title is filled and its report keeps every propo
   const { composeReport } = await import('../lib/watches/report.mjs');
   const rep = composeReport({ target_type: 'lab', target_id: '83c7d665-0000-0000-0000-000000000000' }, { state: 'done', info: { exp: { id: '83c7d665-0000-0000-0000-000000000000', kind: 'research', goal: 'Weekly opportunity scan: from this week\'s usage signals and the market, propose 1-3 new tools agents would pay for', status: 'done', spent_usd: 0, budget_usd: 2, result: r } } });
   assert.ok(!/propose \)/.test(rep.body), rep.body);
-  assert.match(rep.body, /\(research: Opportunity scan: check_mcp_server_reputation, verify_agent_card_authenticity\)/);
+  assert.match(rep.body, /\(research: Opportunity scan: check_mcp_server_reputation, review_shell_command\)/);
 });
 
 test('"Next step" after a failure says what a retry would change, or why it would fail the same way', () => {
