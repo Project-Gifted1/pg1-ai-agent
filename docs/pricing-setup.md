@@ -60,7 +60,7 @@ A licence of the original product is unlimited on the two metered checks **only*
 2. Never paste the licence key itself into a chat, an issue, a PR, Slack or Vercel; only the hash goes into Vercel.
 3. Set `PG1_PARTNER_LICENCE_HASHES` to that hash (several partners: comma-separated, no spaces needed).
 
-Set it **before** `PG1_PAID_CHECKS=on`. While the switch is off nothing is counted, so Frits sees no change either way; once it is on, a licence not in the list is Builder on the two metered checks.
+Set it **before** `PG1_PAID_CHECKS=on`. While the switch is off licences are never counted (only callers without a key are, for the free-key line; nobody is blocked), so Frits sees no change either way; once it is on, a licence not in the list is Builder on the two metered checks.
 
 ## 3. Set the environment variables (Vercel → Project → Settings → Environment Variables)
 
