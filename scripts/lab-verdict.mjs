@@ -14,6 +14,10 @@ import { verdictLine } from './lab-verdict-line.mjs';
 // { ok, line } for one result object (null: the run uploaded none).
 export function labVerdict(result) {
   if (!result || typeof result !== 'object') return { ok: false, line: '[lab] no result.json: the experiment job wrote nothing (see its log)' };
+  // A prototype that failed its build or its exam is a try, not a fault: the
+  // operator loop tries again with the reason. Red here would also open a
+  // self-healing pull request for every try.
+  if (result.prototype) return { ok: true, line: `${verdictLine(result)}${result.code && result.code.tests && result.code.tests.passed === false ? ' (did not pass its tests; PG1 tries again)' : ''}` };
   if (result.status !== 'done') return { ok: false, line: verdictLine(result) };
   const tests = result.code && result.code.tests;
   if (result.kind === 'code' && tests && tests.passed === false) {

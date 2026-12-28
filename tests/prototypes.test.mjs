@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { PROTOTYPES } from '../lib/prototypes/index.mjs';
-import { conformance } from '../lib/prototypes/harness.mjs';
+import { conformance, readExam } from '../lib/prototypes/harness.mjs';
 import { checkPrototypeCode } from '../lib/lab/prototype.mjs';
 import { IDEA_SOURCES } from '../lib/lab/ideas.mjs';
 
@@ -17,4 +17,4 @@ test('every prototype file is listed, and its code passes the safety check', () 
   const hosts = Object.values(IDEA_SOURCES).flatMap((s) => s.hosts);
   for (const f of files) { const r = checkPrototypeCode(readFileSync(new URL(`../lib/prototypes/${f}`, import.meta.url), 'utf8'), { name: f.replace(/\.mjs$/, ''), hosts }); assert.equal(r.ok, true, r.reason); }
 });
-for (const [name, load] of Object.entries(PROTOTYPES)) conformance(test, name, load);
+for (const [name, load] of Object.entries(PROTOTYPES)) conformance(test, name, load, readExam(name));
