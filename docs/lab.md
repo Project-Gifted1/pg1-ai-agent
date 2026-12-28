@@ -76,7 +76,7 @@ What PG1 does by itself, and the two times it asks (since 28 Dec 2026; before th
 1. **Idea.** The Monday scan searches the free public sources on two themes a week, reads PG1's own usage counts, and proposes up to three checks. Code, not the model, then drops an idea that repeats something PG1 has or was proposed before, that names data PG1 does not have (`lib/lab/ideas.mjs` holds the only allowed sources), or that has no evidence PG1 can check.
 2. **You are asked: "Build a prototype?"** One card at a time, with a push. Nothing is built before the yes. Declining closes the idea.
 3. **Build.** A free engine writes one self-contained module to a fixed contract (`lib/lab/prototype.mjs`). It is checked without being run; each problem goes back word for word, up to 6 tries in a run.
-4. **Test.** PG1's own rules (`lib/prototypes/harness.mjs`), which the lab cannot change, run in the job with no secrets and no network, then the whole suite. A failure starts another run with the exact failure, up to 5 runs. Then PG1 says plainly that it could not build it.
+4. **Test.** PG1's own rules (`lib/prototypes/harness.mjs`), which the lab cannot change, run in the job with no secrets and no network (the whole suite then runs on the pull request). A failure starts another run with the exact failure, up to 5 runs. Then PG1 says plainly that it could not build it.
 5. **Checks.** The pull job opens the draft PR and starts the Tests workflow on its branch.
 6. **You are asked: merge?** Only after the gate passed. Approving merges it, watches the deploy for an hour and rolls it back if it fails.
 7. **Try it.** `/opportunities try <name> {"field":"value"}`, for the signed-in operator only. A prototype is not an MCP, A2A or paid tool. Making it one is separate work.
