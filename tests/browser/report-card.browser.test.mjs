@@ -16,9 +16,11 @@ const skip = !chromium || !exe || !existsSync(exe) ? 'Chromium is not installed'
 const R = 'Project-Gifted1/pg1-ai-agent';
 const make = (type, id, state, info, n) => ({ id: `r${n}`, created_at: '2026-12-28T16:35:00Z', target_type: type, ...composeReport({ target_type: type, target_id: id }, { state, info }) });
 const REPORTS = [
-  make('pr', `${R}#487`, 'ci_success', { title: '[lab e2fd20c0] Prototype: check_mcp_server_security' }, 1),
+  make('pr', `${R}#487`, 'ci_success', { title: '[lab e2fd20c0] Prototype: check_mcp_server_security', ci: { passed: ['npm test', 'browser tests', '3D browser tests (city)', '3D browser tests (life)', 'GitGuardian Security Checks', 'project tests'] } }, 1),
   make('pr', `${R}#9`, 'ci_failure', { title: `<img src=x onerror="window.hacked=1"> ${'a_very_long_name_'.repeat(6)}`, ci: { failing: ['npm test'] } }, 2),
-  make('lab', 'b436c2d7-dbfc-4c2c-86dd-370be7832439', 'failed', { exp: { kind: 'code', goal: 'Prototype: check_mcp_server_security. Before', spent_usd: 0, budget_usd: 2, error: 'test: the lab test run failed', result: { code: { tests: { passed: false } } } } }, 3)
+  make('lab', 'b436c2d7-dbfc-4c2c-86dd-370be7832439', 'failed', { exp: { kind: 'code', goal: 'Prototype: check_mcp_server_security. Before', spent_usd: 0, budget_usd: 2, error: 'test: the lab test run failed', result: { stages: { build: { ok: true }, test: { ok: false } }, code: { tests: { passed: false, summary: 'the exam: 11 of 16 right, 0 false alarms (needs every practice case, 13 in all' } } } } }, 3),
+  make('lab', 'b436c2d7-dbfc-4c2c-86dd-370be7832430', 'failed', { exp: { kind: 'code', goal: 'Prototype: check_x. Before', spent_usd: 0, budget_usd: 2, error: 'stopped' } }, 4),
+  { id: 'old', created_at: '2026-12-28T16:35:00Z', target_type: 'pr', title: 'x', body: 'x', actions: [{ kind: 'report_card', card: { tone: 'good', kicker: 'k', heading: 'An older report', chip: 'Checks passed', text: 't', next: 'n' } }] }
 ];
 let server; let browser;
 before(async () => {
@@ -37,8 +39,11 @@ async function open(reducedMotion) {
 }
 test('the scientist presents each report: scene, words, stages; safe text; fits 320 px; only the newest moves', { skip }, async () => {
   const page = await open('no-preference');
-  const seen = await page.evaluate(() => [...document.querySelectorAll('.report-card')].map((c) => ({ tone: c.dataset.tone, live: c.classList.contains('is-live'), heading: c.querySelector('.report-card-heading').textContent, scene: ['good', 'bad', 'info'].filter((k) => getComputedStyle(c.querySelector(`.ps-${k}`)).display !== 'none').join(), wide: c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > innerWidth, img: c.querySelectorAll('img').length, stages: c.querySelectorAll('.lab-track li').length, moving: getComputedStyle(c.querySelector('.ps-arm')).animationName })));
-  assert.deepEqual(seen.map((s) => s.scene), ['good', 'bad', 'info']); assert.deepEqual(seen.map((s) => s.live), [false, false, true]); assert.deepEqual(seen.map((s) => s.moving), ['none', 'none', 'ps-point']);
+  const seen = await page.evaluate(() => [...document.querySelectorAll('.report-card')].map((c) => ({ tone: c.dataset.tone, live: c.classList.contains('is-live'), heading: c.querySelector('.report-card-heading').textContent, board: [...c.querySelectorAll('.ps-row')].map((x) => `${x.querySelector('.ps-yes') ? '+' : '-'}${x.querySelector('text').textContent}`), flask: c.querySelectorAll('.ps-flask').length, fits: [...c.querySelectorAll('.ps-word')].every((x) => { const b = x.getBoundingClientRect(); const o = c.querySelector('.ps-board').getBoundingClientRect(); return b.left > o.left && b.right < o.right && b.top > o.top && b.bottom < o.bottom; }), points: c.querySelectorAll('.report-points li').length, wide: c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > innerWidth, img: c.querySelectorAll('img').length, stages: c.querySelectorAll('.lab-track li').length, moving: getComputedStyle(c.querySelector('.ps-arm')).animationName })));
+  // Real words beside every tick and cross: no blank lines, none made up.
+  assert.deepEqual(seen.map((s) => s.board), [['+Main tests', '+Browser tests', '+3D City tests', '+Scan for keys'], ['-Main tests'], ['+Built', '-Tested', '-Exam: 11 of 16'], [], ['+Checks passed']]);
+  assert.deepEqual(seen.map((s) => s.flask), [0, 0, 0, 1, 0]); assert.deepEqual(seen.map((s) => s.points), [4, 1, 3, 0, 0]); assert.ok(seen.every((s) => s.fits), 'the words stay on the board');
+  assert.deepEqual(seen.map((s) => s.live), [false, false, false, false, true]); assert.deepEqual(seen.map((s) => s.moving), ['none', 'none', 'none', 'none', 'ps-point']);
   assert.equal(seen[0].heading, 'Check MCP server security'); assert.ok(seen.every((s) => !s.wide && s.img === 0)); assert.equal(await page.evaluate(() => window.hacked), undefined); assert.ok(seen[2].stages >= 3);
   assert.equal(await page.locator('.lab-card').count(), 0, 'one card a report, not two');
   await page.close();
@@ -50,7 +55,7 @@ test('Listen: PG1 reads the report in the chosen voice, on a tap only; his mouth
   await page.route('**/api/chat', (route) => { asked.push(route.request().postDataJSON()); return route.fulfill({ json: { audio: wav.toString('base64'), audioMimeType: 'audio/wav', audioStatus: 'SUCCESS' } }); });
   const card = page.locator('.report-card').first(); const btn = card.locator('.report-listen'); await page.waitForTimeout(200); assert.equal(asked.length, 0);
   await btn.click(); await page.waitForFunction(() => document.querySelector('.report-card').classList.contains('is-speaking'));
-  assert.equal(asked[0].action, 'SPEAK'); assert.equal(asked[0].prompt, 'Check MCP server security. Every check that counts has passed. Next: Nothing yet. PG1 asks you on a card before it merges.');
+  assert.equal(asked[0].action, 'SPEAK'); assert.equal(asked[0].prompt, 'Check MCP server security. Every check that counts has passed. Passed: main tests, browser tests, 3d city tests, scan for keys. Next: Nothing yet. PG1 asks you on a card before it merges.');
   assert.equal((await btn.innerText()).trim(), 'Stop'); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.ps-smile')).animationName), 'ps-talk'); assert.equal(await page.locator('.report-card.is-speaking').count(), 1);
   await btn.click(); await page.waitForFunction(() => !document.querySelector('.is-speaking')); assert.equal((await btn.innerText()).trim(), 'Listen'); assert.equal(asked.length, 1);
   await btn.click(); await page.waitForFunction(() => document.querySelector('.is-speaking')); await page.waitForFunction(() => !document.querySelector('.is-speaking'), null, { timeout: 8000 }); assert.equal((await btn.innerText()).trim(), 'Listen', 'back to Listen when it ends');
