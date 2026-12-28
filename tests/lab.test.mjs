@@ -268,8 +268,8 @@ test('lab.yml: lab environment, lab-scoped secrets only, fresh runners, tests wi
   const experimentJob = yml.slice(yml.indexOf('\n  experiment:'), yml.indexOf('\n  test:'));
   const pullJob = yml.slice(yml.indexOf('\n  pull:'), yml.indexOf('\n  notify:'));
   assert.doesNotMatch(experimentJob, /github\.token|PG1_LAB_GITHUB_TOKEN|permissions:/, 'the experiment job gets no GitHub write token');
-  assert.match(pullJob, /permissions:\n      contents: write\n      pull-requests: write\n/);
-  assert.equal((code.match(/: write/g) || []).length, 2, 'write permissions only in the pull job');
+  assert.match(pullJob, /permissions:\n      contents: write\n      pull-requests: write\n(?:      #.*\n)*      actions: write\n/);
+  assert.equal((code.match(/: write/g) || []).length, 3, 'write permissions only in the pull job');
   assert.doesNotMatch(pullJob, /API_KEY|DISPATCH_SECRET/, 'the pull job has no model key or dispatch secret');
   assert.match(yml, /environment: lab/);
   assert.equal((yml.match(/timeout-minutes:/g) || []).length >= 4, true);

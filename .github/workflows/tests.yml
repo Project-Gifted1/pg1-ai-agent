@@ -7,6 +7,9 @@ name: Tests
 
 on:
   pull_request:
+  # Started by the lab on its own lab/<id> branch (scripts/lab-pr.mjs): GitHub
+  # starts nothing for a pull request opened with the built-in token.
+  workflow_dispatch:
   push:
     branches: [main]
 

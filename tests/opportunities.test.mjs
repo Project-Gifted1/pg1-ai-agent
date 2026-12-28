@@ -27,7 +27,7 @@ const { default: chatHandler, __clearAuthRateLimitState } = await import('../api
 
 const SUP = { supUrl: 'https://supabase.test', supKey: 'k' };
 const ENV = { PG1_DAILY_SPEND_CAP_USD: '1000', PG1_LAB_DISPATCH_SECRET: 'x'.repeat(40), GITHUB_TOKEN: 'ghp_x', PG1_AUTONOMY: 'lab' };
-const MIGRATIONS = ['20261019120000_pg1_skills.sql', '20261020120000_pg1_lab_and_flags.sql', '20261021120000_pg1_autonomy_log.sql', '20261022120000_pg1_opportunities.sql'];
+const MIGRATIONS = ['20261019120000_pg1_skills.sql', '20261020120000_pg1_lab_and_flags.sql', '20261021120000_pg1_autonomy_log.sql', '20261022120000_pg1_opportunities.sql', '20261127120000_pg1_opportunities_autonomy.sql'];
 
 const STATS = {
   period: '7d',
@@ -74,11 +74,11 @@ test('the runner scan: signals as untrusted data, 1-3 proposals, search on the m
   const fetchImpl = async (u, o = {}) => {
     calls.push({ u: String(u), method: o.method });
     const body = JSON.parse(o.body);
-    assert.match(body.systemInstruction.parts[0].text, /resale/);
+    assert.match(body.systemInstruction.parts[0].text, /caller_input/);
     assert.match(body.contents[0].parts[0].text, /<usage_signals untrusted="true">/);
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary: 'One idea.', proposals: [PROPOSAL, PROPOSAL, PROPOSAL, PROPOSAL] }) }] } }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 100 } });
   };
-  const r = await runExperiment({ id: 'abababab-0000-0000-0000-000000000000', kind: 'research', goal: SCAN_GOAL, input: { task: 'opportunities', signals: opportunitySignals(STATS) }, env: { PG1_DAILY_SPEND_CAP_USD: '1000', PG1_LAB_GEMINI_API_KEY: 'g' }, budgetUsd: 2, fetchImpl });
+  const r = await runExperiment({ id: 'abababab-0000-0000-0000-000000000000', kind: 'research', goal: SCAN_GOAL, input: { task: 'opportunities', signals: opportunitySignals(STATS) }, env: { PG1_DAILY_SPEND_CAP_USD: '1000', PG1_LAB_GEMINI_API_KEY: 'g', PG1_LAB_FREE_SEARCH: 'off' }, budgetUsd: 2, fetchImpl });
   assert.equal(r.status, 'done');
   assert.equal(r.proposals.length, 3);
   assert.match(r.report_markdown, /## Opportunity scan/);
@@ -111,7 +111,7 @@ test('/lab status stores the proposals; approve only prototypes in the lab; the 
   const { db, gh, fetchImpl } = await makeLabWorld(MIGRATIONS);
   const op = (text) => handleOpportunitiesCommand({ text, env: ENV, ...SUP, fetchImpl, isOperator: true, getStats: async () => STATS });
   assert.equal((await op('/opportunities scan')).reply.startsWith('Lab experiment'), true);
-  gh.finish({ kind: 'research', proposals: [PROPOSAL, { ...PROPOSAL, title: 'Unverified idea', data_sources: [{ name: 'Mystery API', url: 'https://m.example', licence_status: 'unverified' }] }], report_markdown: '## Opportunity scan' });
+  gh.finish({ kind: 'research', proposals: [PROPOSAL, { ...PROPOSAL, title: 'Unverified idea', problem: 'Agents send invoices nobody checked.', data_sources: [{ name: 'Mystery API', url: 'https://m.example', licence_status: 'unverified' }] }], report_markdown: '## Opportunity scan' });
   await handleLabCommand({ text: '/lab status', env: ENV, ...SUP, fetchImpl, isOperator: true });
   const list = await op('/opportunities');
   assert.match(list.reply, /Smart-contract bytecode check\*\* · price \$0\.005 \(margin ok, licences ok\)/);
@@ -126,7 +126,7 @@ test('/lab status stores the proposals; approve only prototypes in the lab; the 
   assert.match(approved.reply, /PG1 will not launch, price or publish it/);
   assert.equal(gh.dispatches.length, 2);
   assert.equal(gh.dispatches[1].inputs.kind, 'code');
-  assert.match((await op(`/opportunities approve ${bad.slice(0, 8)}`)).reply, /is prototyping; only a proposed one/);
+  assert.match((await op(`/opportunities approve ${bad.slice(0, 8)}`)).reply, /is prototyping; only a proposed one, or one that could not be built/);
   // The prototype comes back as a draft PR with green CI.
   gh.checks.set(41, [{ name: 'npm test', status: 'completed', conclusion: 'success' }]);
   gh.finish({ kind: 'code', ...codeResearched, code: { branch: 'lab/x', files: ['lib/contractCheck.mjs', 'tests/contract-check.test.mjs'], title: 't', summary: 's', tests: { passed: true, summary: '# pass 1' }, pr_number: 41, pr_url: 'https://github.com/Project-Gifted1/pg1-ai-agent/pull/41' } });

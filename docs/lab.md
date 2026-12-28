@@ -69,6 +69,20 @@ After that, every new experiment receives the most relevant earlier findings (th
 | `/lab agenda drop <id>` | Drops an item. |
 | `/lab agenda top <id>` | Moves an item to the top. |
 
+## From an idea to a merged prototype
+
+What PG1 does by itself, and the two times it asks (since 28 Dec 2026; before that ten ideas were proposed and none was ever built):
+
+1. **Idea.** The Monday scan searches the free public sources on two themes a week, reads PG1's own usage counts, and proposes up to three checks. Code, not the model, then drops an idea that repeats something PG1 has or was proposed before, that names data PG1 does not have (`lib/lab/ideas.mjs` holds the only allowed sources), or that has no evidence PG1 can check.
+2. **You are asked: "Build a prototype?"** One card at a time, with a push. Nothing is built before the yes. Declining closes the idea.
+3. **Build.** A free engine writes one self-contained module to a fixed contract (`lib/lab/prototype.mjs`). It is checked without being run; each problem goes back word for word, up to 6 tries in a run.
+4. **Test.** PG1's own rules (`lib/prototypes/harness.mjs`), which the lab cannot change, run in the job with no secrets and no network, then the whole suite. A failure starts another run with the exact failure, up to 5 runs. Then PG1 says plainly that it could not build it.
+5. **Checks.** The pull job opens the draft PR and starts the Tests workflow on its branch.
+6. **You are asked: merge?** Only after the gate passed. Approving merges it, watches the deploy for an hour and rolls it back if it fails.
+7. **Try it.** `/opportunities try <name> {"field":"value"}`, for the signed-in operator only. A prototype is not an MCP, A2A or paid tool. Making it one is separate work.
+
+A merged prototype never runs in PG1's own process. `lib/prototypes/run.mjs` starts a separate one with an empty environment and Node's permission model: no key to read, no file outside `lib/`, no writing, no starting programs, stopped after 15 seconds. Not covered: Node 22's permission model does not block the network, so a hostile module could send out the input the operator typed.
+
 ## Secrets and settings to create
 
 In GitHub, under *Settings → Environments → New environment*, create an environment named `lab`. Add these environment secrets to it:
@@ -83,7 +97,7 @@ In GitHub, under *Settings → Environments → New environment*, create an envi
 
 - **Model keys.** With no `PG1_LAB_*` model key, the experiment job uses the repository secrets `ANTHROPIC_API_KEY` and `GEMINI_API_KEY_PAID` (else `GEMINI_API_KEY`) (the ones `claude.yml` and the render workflows already use). The signed per-experiment budget and `PG1_LAB_DAILY_USD` still cap spend, but those keys have no lab-only cap at the provider, so a separate lab key is still the safer choice.
 - **Free engines.** At the $0 default the experiment job runs on the free engines only, falling back from one to the next when one is resting or busy: `GEMINI_API_KEY_FREE` (else `GEMINI_API_KEY2`, where the free key is saved today), `GROQ_API_KEY`, `MISTRAL_API_KEY`, `PG1_MODELS_TOKEN` (GitHub Models) and `CLOUDFLARE_AI_TOKEN` with `CLOUDFLARE_ACCOUNT_ID`, each read from the `lab` environment or the repository under exactly that name. A free key saved under any other name is not seen. The more of them are set, the less a run stalls on one engine's per-minute limit.
-- **GitHub token.** With no `PG1_LAB_GITHUB_TOKEN`, the pull job uses the built-in `GITHUB_TOKEN` with `contents: write` and `pull-requests: write` (that job only; the workflow default stays `contents: read`). Turn on *Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests*, or the PR call is refused. **Limitation:** GitHub never starts workflows for pushes and PRs made with the built-in token, so the Tests workflow does not run on the draft PR. The promotion gate requires an `npm test` check on the PR head and treats its absence as `CI none`, a failure, so nothing reaches the approval card untested. To start CI, close and reopen the draft PR (or push a commit to `lab/<id>`) yourself; the next `/lab status` re-reads the checks. A fine-grained `PG1_LAB_GITHUB_TOKEN` avoids that step: its PRs trigger Tests normally.
+- **GitHub token.** With no `PG1_LAB_GITHUB_TOKEN`, the pull job uses the built-in `GITHUB_TOKEN` with `contents: write` and `pull-requests: write` (that job only; the workflow default stays `contents: read`). Turn on *Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests*, or the PR call is refused. GitHub never starts workflows for pushes and PRs made with the built-in token, so the pull job starts the Tests workflow on the lab branch itself (`actions: write`, that job only). The promotion gate requires an `npm test` check on the PR head and treats its absence as `CI none`, a failure, so nothing reaches the approval card untested. To start CI, close and reopen the draft PR (or push a commit to `lab/<id>`) yourself; the next `/lab status` re-reads the checks. A fine-grained `PG1_LAB_GITHUB_TOKEN` avoids that step: its PRs trigger Tests normally.
 
 The Supabase service-role key, the wallet and the payment secrets (`SUPABASE_*`, `CDP_*`, `X402_*`) are never given to the lab, whether or not the `PG1_LAB_*` secrets are set.
 
