@@ -32,7 +32,7 @@ import { makeZip } from './helpers/labWorld.mjs';
 const { verifyGithubSignature, verifyVercelSignature, verifyLabCallback, signLabCallback, readRawBody, LAB_CALLBACK_MAX_AGE_S } = await import('../lib/watches/signatures.mjs');
 const { createGithubHookHandler, createVercelHookHandler, createLabHookHandler } = await import('../lib/watches/hooks.mjs');
 const { createWatchStore } = await import('../lib/watches/store.mjs');
-const { composeReport } = await import('../lib/watches/report.mjs');
+const { composeReport, plainName } = await import('../lib/watches/report.mjs');
 const { notificationText, pushToOperator } = await import('../lib/watches/push.mjs');
 const { resyncWatches, autoWatch } = await import('../lib/watches/engine.mjs');
 const { isWatchRequest, subjectFrom, referencesIn } = await import('../lib/watches/chat.mjs');
@@ -249,11 +249,11 @@ test('lab: /lab start is watched for its thread; the workflow_run webhook syncs 
   const [report] = await rows(w.db, 'select * from public.pg1_watch_reports');
   assert.equal(report.origin_thread, THREAD);
   assert.equal(report.state, 'done');
-  assert.match(report.body, /\*\*What happened\*\*: lab experiment [0-9a-f]{8} \(research: check NVD licence terms\) finished\./);
-  assert.match(report.body, /\*\*Result\*\*: done\. NVD allows commercial reuse of CVE records\./);
-  assert.match(report.body, /\*\*Cost\*\*: \$0\.37 of its \$2\.00 budget\./);
-  assert.match(report.body, /\*\*Next step\*\*: Read the report\./);
-  assert.deepEqual(report.actions.filter((a) => a.kind !== 'lab_card'), [{ label: `Lab report ${id.slice(0, 8)}`, command: `/lab report ${id.slice(0, 8)}`, confirm: false, kind: 'command' }]);
+  assert.match(report.body, /^\*\*check NVD licence terms\*\*\nPG1 lab · research · Finished\n/);
+  assert.match(report.body, /This lab experiment finished\. NVD allows commercial reuse of CVE records\./);
+  assert.match(report.body, /\*\*Cost\*\*: \$0\.37 of its \$2\.00 budget/);
+  assert.match(report.body, /\*\*Next\*\*: Read the report\./);
+  assert.deepEqual(report.actions.filter((a) => !['lab_card', 'report_card'].includes(a.kind)), [{ label: `Lab report ${id.slice(0, 8)}`, command: `/lab report ${id.slice(0, 8)}`, confirm: false, kind: 'command' }]);
   // The report carries the server's card: its goal, and stages that agree
   // with "done" (the page never guesses them from the report's words).
   const card = report.actions.find((a) => a.kind === 'lab_card').card;
@@ -337,9 +337,9 @@ test('PR: a PR PG1 opens is watched; check_suite reports CI (failing checks name
   assert.deepEqual((await ghHook('check_suite', suite, w)).jsonBody, { ok: true, handled: 1, reported: 1 });
   let reports = await rows(w.db, 'select state, title, body, actions from public.pg1_watch_reports order by created_at');
   assert.equal(reports[0].state, 'ci_failure');
-  assert.equal(reports[0].title, 'PR #42 failed CI');
-  assert.match(reports[0].body, /\*\*Result\*\*: failing: npm test\./);
-  assert.deepEqual(reports[0].actions, [{ label: 'Open PR', url: `https://github.com/${REPO}/pull/42`, kind: 'link' }]);
+  assert.equal(reports[0].title, 'PR #42 failed a check');
+  assert.match(reports[0].body, /This check failed: npm test\./);
+  assert.deepEqual(reports[0].actions.filter((a) => a.kind !== 'report_card'), [{ label: 'Open PR', url: `https://github.com/${REPO}/pull/42`, kind: 'link' }]);
   assert.equal((await store.openFor('pr', `${REPO}#42`)).status, 'open', 'a CI result does not end a PR watch');
   // Not watched: nothing.
   assert.deepEqual((await ghHook('pull_request', { action: 'closed', repository: { full_name: REPO }, pull_request: { number: 99, merged: true } }, w)).jsonBody, { ok: true, handled: 0, reported: 0 });
@@ -347,7 +347,7 @@ test('PR: a PR PG1 opens is watched; check_suite reports CI (failing checks name
   await ghHook('pull_request', { action: 'closed', repository: { full_name: REPO }, pull_request: { number: 42, merged: true, title: 'Fix x', html_url: `https://github.com/${REPO}/pull/42` } }, w);
   reports = await rows(w.db, 'select state, body from public.pg1_watch_reports order by created_at');
   assert.deepEqual(reports.map((x) => x.state), ['ci_failure', 'merged']);
-  assert.match(reports[1].body, /\*\*Next step\*\*: Nothing to do; the change is in\./);
+  assert.match(reports[1].body, /The change is in\.[\s\S]*\*\*Next\*\*: Nothing to do\./);
   assert.equal(await store.openFor('pr', `${REPO}#42`), null);
 });
 
@@ -374,7 +374,7 @@ test('deploys: a production deploy is watched automatically and reported when it
   assert.deepEqual((await vcHook({ ...created, type: 'deployment.error' }, w)).jsonBody, { ok: true, handled: 1, reported: 1 });
   const [rep] = await rows(w.db, 'select title, body from public.pg1_watch_reports');
   assert.equal(rep.title, 'Production deploy failed');
-  assert.match(rep.body, /\*\*Next step\*\*: Open the deployment's build log and fix the error before deploying again\./);
+  assert.match(rep.body, /The version before it stays live\.[\s\S]*\*\*Next\*\*: Read the build log and fix the error before trying again\./);
   assert.doesNotMatch(rep.body + w.pushes[0].payload.body + w.pushes[0].payload.title, /vercel/i, 'white label: no provider name');
   // Preview deploy: not watched, nothing reported.
   assert.deepEqual((await vcHook({ type: 'deployment.succeeded', payload: { target: null, deployment: { id: 'dpl_Preview999' } } }, w)).jsonBody, { ok: true, handled: 0, reported: 0 });
@@ -440,7 +440,7 @@ test('push: notification text has no secret, key shape, wallet, link or provider
   assert.equal(await pushToOperator({ store: w.store, title: 'x', body: 'y', webpushImpl: w.webpush }), 0, 'no VAPID pair: nothing sent');
 });
 
-test('reports: every type says what happened, the result, the cost and the next step; buttons are real commands or GitHub links', () => {
+test('reports: every type is a card in plain words with what to do next, and the same words as text; buttons are real commands or GitHub links', () => {
   const cases = [
     [{ target_type: 'lab', target_id: '11111111-2222-4333-8444-555555555555' }, { state: 'failed', info: { exp: { kind: 'code', goal: 'g', spent_usd: 1.2, budget_usd: 2, error: 'tests failed', candidate: null } } }],
     [{ target_type: 'pr', target_id: `${REPO}#3` }, { state: 'ci_success', info: {} }],
@@ -449,19 +449,35 @@ test('reports: every type says what happened, the result, the cost and the next 
   ];
   for (const [watch, snap] of cases) {
     const r = composeReport(watch, snap);
-    for (const part of ['What happened', 'Result', 'Cost', 'Next step']) assert.match(r.body, new RegExp(`\\*\\*${part}\\*\\*: \\S`), `${watch.target_type}: ${part}`);
+    const { card } = r.actions.find((a) => a.kind === 'report_card');
+    for (const k of ['kicker', 'heading', 'chip', 'text', 'next']) { assert.ok(card[k], `${watch.target_type}: ${k}`); assert.ok(r.body.includes(card[k]), k); }
+    assert.ok(['good', 'bad', 'info'].includes(card.tone)); assert.doesNotMatch(r.body, /\[ REPORT|none recorded|undefined|Project-Gifted1\//);
     assert.ok(r.title.length <= 120);
-    for (const a of r.actions) assert.ok((a.kind === 'link' && /^https:\/\/github\.com\//.test(a.url)) || (a.command && a.command.startsWith('/')) || (a.kind === 'lab_card' && watch.target_type === 'lab' && a.card.id8 === watch.target_id.slice(0, 8)), JSON.stringify(a));
+    for (const a of r.actions) assert.ok((a.kind === 'link' && /^https:\/\/github\.com\//.test(a.url)) || (a.command && a.command.startsWith('/')) || a.kind === 'report_card' || (a.kind === 'lab_card' && watch.target_type === 'lab' && a.card.id8 === watch.target_id.slice(0, 8)), JSON.stringify(a));
   }
   const failed = composeReport(...cases[0]);
-  assert.match(failed.body, /\*\*Cost\*\*: \$1\.20 of its \$2\.00 budget\./);
-  assert.match(failed.body, /\*\*Result\*\*: failed\. tests failed/);
+  assert.match(failed.body, /\*\*Cost\*\*: \$1\.20 of its \$2\.00 budget/);
+  assert.match(failed.body, /This lab experiment failed\. tests failed\./);
   assert.equal(failed.actions.at(-1).kind, 'lab_card');
   // A stop under the budget is reported as "near budget", never "over".
   const near = composeReport(cases[0][0], { state: 'over_budget', info: { exp: { kind: 'research', goal: 'g', spent_usd: 1.94, budget_usd: 2 } } });
   assert.match(near.body, /stopped near its budget/);
   assert.equal(near.push.title, 'Lab 11111111: near budget');
   assert.equal(near.actions.at(-1).card.label, 'near budget');
+});
+
+test('the 28 Dec report that was wrong: Cloudflare\'s always-red build is not a failed check, and the name can be read', () => {
+  const runs = [{ name: 'npm test', status: 'completed', conclusion: 'success' }, { name: 'Workers Builds: pg1-ai-agent', status: 'completed', conclusion: 'failure' }];
+  assert.deepEqual(ciState(runs), { state: 'ci_success', failing: [] }); assert.equal(ciState([runs[1]]).state, 'open'); assert.equal(ciState([{ ...runs[0], conclusion: 'failure' }, runs[1]]).state, 'ci_failure');
+  assert.equal(fromGithubEvent('check_suite', { action: 'completed', repository: { full_name: REPO }, check_suite: { conclusion: 'failure', app: { name: 'Cloudflare Workers and Pages', slug: 'cloudflare-workers-and-pages' }, pull_requests: [{ number: 5 }] } }).items.length, 0);
+  const r = composeReport({ target_type: 'pr', target_id: `${REPO}#487` }, { state: ciState(runs).state, info: { title: '[lab e2fd20c0] Prototype: check_mcp_server_security' } });
+  assert.equal(r.body, '**Check MCP server security**\nNew tool · #487 · Checks passed\n\nEvery check that counts has passed.\n\n**Next**: Nothing yet. PG1 asks you on a card before it merges.');
+  const lab = (tests, state) => composeReport({ target_type: 'lab', target_id: '3721ad4c-0000-4000-8000-000000000000' }, { state, info: { exp: { kind: 'code', goal: 'Prototype: check_mcp_server_security. x', budget_usd: 2, error: 'test: failed', result: { code: { tests } } } } }).body;
+  assert.match(lab({ passed: false, summary: '- prototype x: the exam: the exam: 11 of 16 right, 0 false alarms (needs every practice case, 13 in all and at most 1 false alarm): y' }, 'failed'), /\nIt got 11 of 16 right on its exam\. It needs 13\.\n/);
+  assert.match(lab({ passed: false, summary: 'the exam: 13 of 16 right, 3 false alarms (needs every practice case, 13 in all' }, 'failed'), /13 of 16 right on its exam, but raised 3 false alarms\./);
+  assert.match(lab({ passed: true, summary: '# pass 9\n# exam check_mcp_server_security: 15 of 16' }, 'done'), /with 15 of 16 right on its exam\./);
+  assert.equal(plainName('Fix the feed'), 'Fix the feed'); assert.equal(plainName('check_x402_url. Why'), 'Check x402 URL'); assert.equal(plainName(''), '');
+  const evil = composeReport({ target_type: 'pr', target_id: `${REPO}#1` }, { state: 'merged', info: { title: '<img src=x onerror=alert(1)>' } }); assert.equal(evil.actions.find((a) => a.kind === 'report_card').card.heading, '<img src=x onerror=alert(1)>', 'kept as text: the page escapes it');
 });
 
 test('sources: events and CI read as states', () => {
