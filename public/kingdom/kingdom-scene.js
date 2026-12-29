@@ -35,6 +35,7 @@ import { createWaterMaterial } from '../sandbox/water.js';
 import { CITY_GLOW, buildWorld, RIVER, HERO_BEARING, TOWER_TOP } from './kingdom-world.js';
 import { createActors } from './kingdom-actors.js';
 import { createLife, TRAM_Z } from './kingdom-life.js';
+import { SHOTS } from './kingdom-places.js';
 import { loadBrand, BRAND_SVG_URL } from './kingdom-emblem.js';
 import { dublinSun, daylight, skyState, pickDirectorEvent, normalizeState, windowRatios, dublinHour, weatherLook, GADGET_META } from './kingdom-data.js';
 import { createWeatherFx } from './kingdom-weather.js';
@@ -512,11 +513,12 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
   // moves in close when an event plays, then pulls back.
   let focusId = null; let director = true; let lastCut = 0; let captionEvent = null; let lastLive = 0;
   container.dataset.director = 'on';
-  // Quiet moments: the director goes down to the embankment, where the people
-  // are, for STREET_S, then back up to the aerial view for HOME_S. From over the
-  // water, so no building is ever in the way.
-  const HOME_S = 14; const STREET_S = 12; const STREETS = [[62, 71], [-70, 71], [118, 71]];
-  let quietFrom = null; let streetN = 0; let onStreet = false;
+  // Quiet moments: the director goes down among the people for STREET_S, in a
+  // different part of the city each time (kingdom-places.js SHOTS: all of them
+  // before any comes round again), then back up to the aerial view for HOME_S.
+  const HOME_S = 12; const STREET_S = 15; const STREETS = settings.legacy ? SHOTS.filter((s) => /quay|crossing/.test(s.id)) : SHOTS;
+  let quietFrom = null; let streetN = Math.floor(Math.random() * STREETS.length); let onStreet = false; let shotOverride = null;
+  const shotView = (s, u) => { focusPoint.set(s.at[0] + s.drift[0] * u, s.at[1], s.at[2] + s.drift[1] * u); return { target: focusPoint, dist: (coarse ? 14 : 17) * (s.dist || 1), theta: s.theta, phi: s.phi }; };
   const ndc = new THREE.Vector2();
   const controls = createControls(THREE, canvas, camera, {
     onTap(x, y) {
@@ -527,7 +529,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
   });
   const HV = coarse ? HOME_VIEW_PHONE : HOME_VIEW;
   const home = new THREE.Vector3(...HV.target);
-  controls.minDist = 30; controls.maxDist = 3000; controls.ease = settings.ease; controls.autoRotate = 0;
+  controls.minDist = 9; controls.maxDist = 3000; controls.ease = settings.ease; controls.autoRotate = 0;
   controls.jumpTo({ target: home, dist: HV.dist, theta: HV.theta, phi: HV.phi });
 
   const events = new Map();
@@ -776,10 +778,15 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
       if (p) { const boat = p.y < 2 && Math.abs(p.z - RIVER.z) < RIVER.half; focusPoint.set(p.x, p.y + 4, p.z); controls.flyTo({ target: focusPoint, dist: boat ? (coarse ? 88 : 80) : coarse ? 150 : 130, phi: boat ? 1.24 : 0.95 }); }
     } else if (director && !offline && !showcasePose && controls.userActive <= 0) {
       if (quietFrom === null) quietFrom = now;
-      const at = ((now - quietFrom) / 1000) % (HOME_S + STREET_S); const street = at >= HOME_S;
+      const at = ((now - quietFrom) / 1000) % (HOME_S + STREET_S); const street = shotOverride !== null || at >= HOME_S;
       if (street && !onStreet) streetN++;
-      if (street) { const [sx, sz] = STREETS[streetN % STREETS.length]; focusPoint.set(sx + (at - HOME_S) * 1.1, 3.4, sz); controls.flyTo({ target: focusPoint, dist: coarse ? 34 : 42, theta: 1.32, phi: 1.4 }); }
-      else { if (onStreet) controls.flyTo({ target: home, dist: HV.dist, theta: HV.theta, phi: HV.phi }); controls.goalTheta = HV.theta + 0.025 * Math.sin(t * 0.03); }
+      if (street) {
+        const shot = STREETS[(shotOverride !== null ? shotOverride : streetN) % STREETS.length]; const view = shotView(shot, shotOverride !== null ? 5 : at - HOME_S);
+        // Across the city: a cut, as a broadcast does, not a dash through it.
+        if (container.dataset.place !== shot.id && Math.hypot(controls.target.x - view.target.x, controls.target.z - view.target.z) > 500) controls.jumpTo(view); else controls.flyTo(view);
+        container.dataset.place = shot.id;
+      }
+      else { if (onStreet) (Math.hypot(controls.target.x, controls.target.z) > 500 ? controls.jumpTo : controls.flyTo)({ target: home, dist: HV.dist, theta: HV.theta, phi: HV.phi }); controls.goalTheta = HV.theta + 0.025 * Math.sin(t * 0.03); }
       onStreet = street; container.dataset.shot = street ? 'street' : 'home';
     } else if (controls.userActive <= 0) {
       // The slow flyover: a gentle sway across the river axis.
@@ -858,6 +865,8 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // next frame is (mean absolute Laplacian of the luminance over the
     // central region, relative to its mean): window patterns that alias
     // into noise make it jump.
+    // street(id): straight to one of the close-ups and hold it (null lets go): tests and stills.
+    street(id) { const i = STREETS.findIndex((s) => s.id === id); shotOverride = i < 0 ? null : i; if (i >= 0) { setDirector(true); focusId = null; controls.userActive = 0; container.dataset.place = ''; controls.jumpTo(shotView(STREETS[i], 5)); } },
     // home(): back to the hero shot, held.
     home() { setDirector(false); focusId = null; controls.userActive = 1e9; controls.jumpTo({ target: home.clone(), dist: HV.dist, theta: HV.theta, phi: HV.phi }); },
     debugView({ target, dist, theta = HV.theta, phi = HV.phi }) { setDirector(false); focusId = null; controls.userActive = 1e9; controls.jumpTo({ target: new THREE.Vector3(...target), dist, theta, phi }); },
