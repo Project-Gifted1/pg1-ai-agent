@@ -78,6 +78,7 @@ async function startServer() {
         const r = { method: req.method, url: req.url, headers: req.headers, socket: req.socket, body: parsed };
         try {
           if (url.pathname === '/api/security') return await security(r, adapt(res));
+          if (url.pathname === '/api/chat' && req.method === 'OPTIONS') { res.writeHead(200); return res.end(); } // the page waking the server
           if (url.pathname === '/api/chat') {
             // A JSON reply (the page asks for a live trace; this test is
             // about the sign-in, not the stream).

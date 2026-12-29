@@ -75,6 +75,7 @@ function startStubServer() {
           if (parsed.op === 'test') return json(200, { ok: true, sent: parsed.subscription && parsed.subscription.endpoint === FAKE_ENDPOINT ? 1 : 0 });
           return json(200, { ok: true });
         }
+        if (url.pathname === '/api/chat' && req.method === 'OPTIONS') { res.writeHead(200); return res.end(); } // the page waking the server
         if (url.pathname === '/api/chat') {
           if (parsed && parsed.prompt === 'AUTH_VERIFY') return json(200, { authenticated: parsed.user === 'operator' && parsed.pass === 'passkey' });
           return json(200, { reply: 'ok', actions: [] });
