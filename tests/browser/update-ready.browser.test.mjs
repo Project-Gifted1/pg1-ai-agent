@@ -2,7 +2,8 @@
  * PG1 left open on a phone: coming back after 10 minutes offers a refresh
  * when the page has changed, stays silent when it has not, and never reloads
  * by itself.
- * It plays 35 minutes of a page's life on a fake clock, so it needs minutes.
+ * It plays 35 minutes of a page's life on a fake clock, with PG1's avatar
+ * standing still (his movement has its own test, pg1-moves).
  * Run with: node --test tests/browser/update-ready.browser.test.mjs
  */
 import { test } from 'node:test';
@@ -22,7 +23,7 @@ test('an open page offers a refresh only once the site has changed', { skip, tim
   const { server, origin } = await startCommandCentreServer({ publicDir: PUBLIC_DIR });
   const browser = await chromium.launch({ executablePath });
   t.after(async () => { await browser.close(); await new Promise((r) => server.close(r)); });
-  const context = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, reducedMotion: 'reduce' });
   await routeReplyFont(context);
   const page = await context.newPage();
   let etag = 'W/"one"'; let heads = 0; let loads = 0;
