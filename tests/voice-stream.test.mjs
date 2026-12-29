@@ -578,9 +578,9 @@ const CLIENT_SOURCE = [
   ...html.match(/const VOICE_[A-Z_]+ = [\d.]+;/g).map((l) => l.replace(/^const /, 'var ')),
   'var voiceAudioCtx = null; var activeVoicePlayer = null; var fallbackVoiceAudio = null; var voiceGeneration = 0; var voiceBubble = null;',
   html.match(/const VOICE_WAVE_HTML = [^\n]*;/)[0].replace(/^const /, 'var '),
-  'var inFlightDirectives = new Set();',
+  'var inFlightDirectives = new Set(); var readingTimer = null; var READING_PACE = 14.5;',
   ...['getVoiceAudioContext', 'primeVoiceOutput', 'stripWavHeader', 'applyFadeIn', 'base64ToBytes', 'pcm16ToFloat32', 'createVoicePlayer', 'trackFallbackAudio', 'isVoicePlaying',
-    'syncVoiceWave', 'syncVoiceUi', 'stopVoicePlayback', 'startVoicePlayer', 'stopDirectives', 'syncExecuteButton', 'speakMessage'].map(extractFunction)
+    'spokenPoints', 'pointAt', 'followReading', 'syncVoiceWave', 'syncVoiceUi', 'stopVoicePlayback', 'startVoicePlayer', 'stopDirectives', 'syncExecuteButton', 'speakMessage'].map(extractFunction)
 ].join('\n');
 
 function makeAudioContext() {

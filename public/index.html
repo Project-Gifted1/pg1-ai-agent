@@ -7488,7 +7488,7 @@
     function followReading() {
       const card = isVoicePlaying() && voiceBubble ? voiceBubble.querySelector('.report-card.is-speaking') : null;
       document.querySelectorAll('.report-card[data-reading]').forEach((c) => { if (c !== card) { pointAt(c, -1); delete c.dataset.reading; } });
-      if (!card) { clearInterval(readingTimer); readingTimer = null; return; }
+      if (!card) { if (readingTimer) { clearInterval(readingTimer); readingTimer = null; } return; }
       if (!readingTimer) readingTimer = setInterval(followReading, 120);
       const clock = fallbackVoiceAudio ? { at: fallbackVoiceAudio.currentTime, total: Number.isFinite(fallbackVoiceAudio.duration) ? fallbackVoiceAudio.duration : 0 } : activeVoicePlayer.clock;
       const done = clock.at / (clock.total || Math.max(1, card.dataset.say.length / READING_PACE));
