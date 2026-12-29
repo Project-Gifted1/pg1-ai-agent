@@ -29,6 +29,7 @@
 
 import { at, CITY_R, RIVER, GATE_BEARINGS, PLAZA_R } from './kingdom-world.js';
 import { ringAltitude, keepClear } from './kingdom-flight.js';
+import { droneGeometry, boatGeometry, fleetMaterial, tilt } from './kingdom-vehicles.js';
 import { countryBearing, PG1_COLORS, defenceLine, reasonLabel } from './kingdom-data.js';
 
 export { CITY_R };
@@ -46,8 +47,8 @@ function nearestGate(bearing) {
 // A crowd: up to `cap` figures of one kind, each part an InstancedMesh.
 // parts: [{ geo, mat, offset: [x, y, z], swing: null | 'legL' | 'legR' | 'armL' | 'armR', flat }]
 class Crowd {
-  constructor(THREE, root, parts, cap, { fly = 0 } = {}) {
-    this.THREE = THREE; this.cap = cap; this.fly = fly;
+  constructor(THREE, root, parts, cap, { fly = 0, float = 0 } = {}) {
+    this.THREE = THREE; this.cap = cap; this.fly = fly; this.float = float; this.t0 = null;
     this.parts = parts.map((p) => {
       const mesh = new THREE.InstancedMesh(p.geo, p.mat, cap);
       mesh.name = 'crowd';
@@ -69,23 +70,26 @@ class Crowd {
   write(t, camPos) {
     const { m, local, q, e, v, s } = this;
     const n = this.agents.length;
-    // An empty crowd costs no draw call. Lean (the frame-time ladder): a flying
-    // crowd drops its rotors, glows and trails.
-    for (const p of this.parts) { p.mesh.count = n; p.mesh.visible = n > 0 && !(this.lean && this.fly && p.flat && p.swing === 'spin' || this.lean && this.fly && p.flat && p.offset[1] === 0 && p.geo === glowGeo) && !(this.lean && this.fly && p.geo === trailGeoQ); }
+    const dt = this.t0 === null ? 0 : t - this.t0; this.t0 = t;
+    // An empty crowd costs no draw call. Lean (the frame-time ladder): no strobes, no wakes.
+    for (const p of this.parts) { p.mesh.count = n; p.mesh.visible = n > 0 && !(this.lean && (p.swing === 'strobe' || p.wake)); }
     for (let i = 0; i < n; i++) {
       const a = this.agents[i];
       const far = camPos ? Math.hypot(a.x - camPos.x, a.z - camPos.z) > LOD_FAR : false;
       const k = a.scale * a.fade;
       const bob = this.fly ? Math.sin(t * 2.2 + a.phase) * 0.6 : 0;
-      v.set(a.x, a.y + bob, a.z); e.set(0, a.heading, 0); q.setFromEuler(e); s.set(k, k, k);
+      // A drone leans into its speed and its turns; a boat rocks on the water.
+      if (this.fly) { if (dt > 0) { const k2 = tilt(a.was, { x: a.x, z: a.z, heading: a.heading }, dt); a.was = { x: a.x, z: a.z, heading: a.heading, ...k2 }; } }
+      const pitch = this.fly ? (a.was ? a.was.pitch : 0) : this.float ? Math.sin(t * 0.9 + a.phase) * 0.018 : 0;
+      const roll = this.fly ? (a.was ? a.was.roll : 0) : this.float ? Math.sin(t * 1.15 + a.phase * 2) * 0.035 : 0;
+      v.set(a.x, a.y + bob, a.z); e.set(pitch, a.heading, roll, 'YXZ'); q.setFromEuler(e); e.order = 'XYZ'; s.set(k, k, k);
       m.compose(v, q, s);
       const stride = far ? 0 : Math.sin(a.phase) * Math.min(1, a.speed / 1.6) * 0.7;
       for (const p of this.parts) {
         let rx = 0;
         if (p.swing === 'legL') rx = stride; else if (p.swing === 'legR') rx = -stride;
         else if (p.swing === 'armL') rx = -stride * 0.8 - a.arms * 2.4; else if (p.swing === 'armR') rx = stride * 0.8 - a.arms * 2.6;
-        const yaw = p.swing === 'spin' ? t * 30 + a.phase : p.swing === 'yaw45' ? Math.PI / 4 : p.swing === 'yaw-45' ? -Math.PI / 4 : 0;
-        e.set(rx, yaw, 0); q.setFromEuler(e);
+        e.set(rx, 0, 0); q.setFromEuler(e);
         // The white strobe: a short double flash, each drone on its own beat.
         const on = p.swing !== 'strobe' || strobeOn(t, a.phase);
         v.set(p.offset[0], p.offset[1], p.offset[2]); s.setScalar(on ? 1 : 1e-4);
@@ -115,119 +119,22 @@ export const PG1_BODY = GRAPHITE;
 const lampColour = (THREE, c) => new THREE.Color(c).multiplyScalar(DRONE_LOOK.lampBoost);
 const LAMP = (r) => r * DRONE_LOOK.lampScale;
 export function strobeOn(t, phase = 0) { const k = (t * 0.9 + phase * 0.159) % 1; return k < 0.05 || (k > 0.12 && k < 0.17); }
-let navGeoQ = null; let strobeGeoQ = null;
-function navGeo(THREE) {
-  if (navGeoQ) return navGeoQ;
-  const parts = [];
-  // Left (port) red, right (starboard) green, at the front arm tips (+z is forward).
-  for (const [x, col] of [[0.78, DRONE_LOOK.navRed], [-0.78, DRONE_LOOK.navWhite]]) { const g = new THREE.SphereGeometry(LAMP(0.12), 8, 6).toNonIndexed(); g.translate(x, 0.1, 0.78); const c = lampColour(THREE, col); const n = g.attributes.position.count; const cols = new Float32Array(n * 3); for (let i = 0; i < n; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); parts.push(g); }
-  const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
-  const pos = new Float32Array(n * 3); const col = new Float32Array(n * 3); let o = 0;
-  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); col.set(g.attributes.color.array, o * 3); o += g.attributes.position.count; g.dispose(); }
-  navGeoQ = new THREE.BufferGeometry();
-  navGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); navGeoQ.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return navGeoQ;
+let strobeGeoQ = null;
+// The white strobe: its own mesh, because each drone flashes on its own beat.
+function strobePart(THREE) {
+  strobeGeoQ = strobeGeoQ || new THREE.OctahedronGeometry(LAMP(0.15), 0);
+  return { geo: strobeGeoQ, mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, DRONE_LOOK.strobe) }), offset: [0, 0.27, -0.42], swing: 'strobe', flat: true, nav: true };
 }
-// The drone's lights, all unlit: nav lights and the strobe.
-function droneLights(THREE) {
-  const strobe = strobeGeoQ || (strobeGeoQ = LEAN ? new THREE.SphereGeometry(LAMP(0.11), 4, 3) : new THREE.SphereGeometry(LAMP(0.11), 8, 6));
-  return [
-    { geo: navGeo(THREE), mat: new THREE.MeshBasicMaterial({ vertexColors: true }), offset: [0, 0, 0], swing: null, flat: true, nav: true },
-    { geo: strobe, mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, DRONE_LOOK.strobe) }), offset: [0, 0.22, -0.42], swing: 'strobe', flat: true, nav: true }
-  ];
-}
-// A lit drone material: light colour, little metal, a little light of its own.
-const droneMat = (M, color) => M(color, { metalness: DRONE_LOOK.metalness, roughness: DRONE_LOOK.roughness, emissive: color, emissiveIntensity: DRONE_LOOK.selfLight });
-const glowGeo = null; const trailGeoQ = null; let LEAN = false; let LEAN_DRONES = false;
-// Both arms of a quad drone as one geometry (an X); the rotor discs are drawn dark on their own (hubsX).
-let armsGeoQ = null;
-function armsX(THREE) {
-  if (armsGeoQ) return armsGeoQ;
-  const parts = [];
-  for (const a of [Math.PI / 4, -Math.PI / 4]) { const b = new THREE.BoxGeometry(2.2, 0.08, 0.12); b.rotateY(a); parts.push(b.toNonIndexed()); }
-  const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
-  const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
-  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
-  armsGeoQ = new THREE.BufferGeometry();
-  armsGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); armsGeoQ.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  return armsGeoQ;
-}
-// The four spinning props of a lean drone, as faint dark discs (never a pale or gold one from above).
-let hubsGeoQ = null;
-function hubsX(THREE) {
-  if (hubsGeoQ) return hubsGeoQ;
-  const parts = [];
-  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) { const c = new THREE.CylinderGeometry(0.2, 0.2, 0.02, 8); c.translate(x, 0.06, z); parts.push(c.toNonIndexed()); }
-  const n = parts.reduce((k, g) => k + g.attributes.position.count, 0);
-  const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); let o = 0;
-  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
-  hubsGeoQ = new THREE.BufferGeometry();
-  hubsGeoQ.setAttribute('position', new THREE.BufferAttribute(pos, 3)); hubsGeoQ.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  return hubsGeoQ;
-}
-// One geometry from several, each with its own colour and glow (per-vertex
-// "color" and "aGlow"), for the lean drone's single mesh.
-function mergeColoured(THREE, list) {
-  const gs = list.map((it) => { const g = it.geo.index ? it.geo.toNonIndexed() : it.geo.clone(); if (it.at) g.translate(...it.at); return { g, c: new THREE.Color(it.color), k: it.glow }; });
-  const n = gs.reduce((k, x) => k + x.g.attributes.position.count, 0);
-  const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3); const col = new Float32Array(n * 3); const glo = new Float32Array(n * 3); let o = 0;
-  for (const { g, c, k } of gs) {
-    const m = g.attributes.position.count;
-    pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3);
-    for (let i = 0; i < m; i++) { const j = (o + i) * 3; col[j] = c.r; col[j + 1] = c.g; col[j + 2] = c.b; glo[j] = c.r * k; glo[j + 1] = c.g * k; glo[j + 2] = c.b * k; }
-    o += m; g.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3)); out.setAttribute('aGlow', new THREE.BufferAttribute(glo, 3));
-  return out;
-}
-// The lean drone's material: lit, light, little metal; each vertex adds its
-// own glow (the body a little, the lights fully), so the lights need no
-// draw call of their own and never go dark without an environment map.
-function glowMaterial(THREE) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: DRONE_LOOK.metalness, roughness: DRONE_LOOK.roughness });
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aGlow;\nvarying vec3 vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow;');
-  };
-  m.customProgramCacheKey = () => 'pg1-drone-glow';
-  return m;
-}
-// lean (a phone's Medium, settings.leanDrones, and Low): one mesh for the
-// body, the arms (an X), its light and the nav lights (red left, green
-// right), then the strobe: two draw calls a crowd (the underglow is gone), as
-// before the lights were added.
-function quadParts(THREE, M, light, body = ENEMY_BODY, lean = LEAN || LEAN_DRONES, arms = body) {
-  const bodyMat = droneMat(M, body);
-  const parts = [
-    { geo: new THREE.BoxGeometry(0.9, 0.28, 0.9), mat: bodyMat, offset: [0, 0, 0], swing: null, look: { body, metalness: DRONE_LOOK.metalness, selfLight: DRONE_LOOK.selfLight } },
-    { geo: new THREE.BoxGeometry(0.42, 0.3, 0.42), mat: droneMat(M, 0x5c636d), offset: [0, -0.3, 0.1], swing: null },
-    { geo: new THREE.SphereGeometry(LAMP(0.1), 8, 6), mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, light) }), offset: [0, -0.1, 0.5], swing: null, flat: true }
-  ];
-  if (lean) {
-    // Legacy (LEAN): the lamps as 16-triangle spheres (the same points of light at a phone's distance; the night view stays under 150k triangles).
-    const sph = (r) => (LEAN ? new THREE.SphereGeometry(LAMP(r), 4, 3) : new THREE.SphereGeometry(LAMP(r), 8, 6));
-    const one = mergeColoured(THREE, [
-      { geo: parts[0].geo, color: body, glow: DRONE_LOOK.selfLight },
-      { geo: armsX(THREE), at: [0, 0.05, 0], color: arms, glow: DRONE_LOOK.selfLight },
-      { geo: hubsX(THREE), at: [0, 0.05, 0], color: 0x141518, glow: 0 },
-      { geo: LEAN ? sph(0.1) : parts[2].geo, at: [0, -0.1, 0.5], color: light, glow: 1.6 * DRONE_LOOK.lampBoost },
-      { geo: sph(0.12), at: [0.78, 0.1, 0.78], color: DRONE_LOOK.navRed, glow: 1.6 * DRONE_LOOK.lampBoost },
-      { geo: sph(0.12), at: [-0.78, 0.1, 0.78], color: DRONE_LOOK.navWhite, glow: 1.6 * DRONE_LOOK.lampBoost }
-    ]);
-    const [, strobe] = droneLights(THREE);
-    return [{ geo: one, mat: glowMaterial(THREE), offset: [0, 0, 0], swing: null, nav: true, look: parts[0].look }, strobe];
-  }
-  const arm = new THREE.BoxGeometry(2.2, 0.08, 0.12);
-  parts.push({ geo: arm, mat: parts[0].mat, offset: [0, 0.05, 0], swing: 'yaw45' });
-  parts.push({ geo: arm, mat: parts[0].mat, offset: [0, 0.05, 0], swing: 'yaw-45' });
-  const rotor = new THREE.CylinderGeometry(0.5, 0.5, 0.03, 14);
-  // A spinning prop: a faint dark disc (the blades a blur), never a pale one.
-  const rm = new THREE.MeshBasicMaterial({ color: 0x0b0c0e, transparent: true, opacity: 0.05, depthWrite: false });
-  for (const [x, z] of [[0.78, 0.78], [-0.78, 0.78], [0.78, -0.78], [-0.78, -0.78]]) parts.push({ geo: rotor, mat: rm, offset: [x, 0.16, z], swing: 'spin', flat: true });
-  parts.push(...droneLights(THREE));
-  return parts;
+let LEAN = false; let LEAN_DRONES = false;
+// The clock every blade turns by, and how strongly the hulls' lights show.
+const FLEET = { uTime: { value: 0 }, uLit: { value: 1 } };
+// A quadcopter (kingdom-vehicles.js): the shell, camera, arms, turning
+// blades, skids, its light and the nav lights (red left, white right) are one
+// mesh on every tier, then the strobe: two draw calls a crowd. The tiers
+// differ only in how round it is.
+function quadParts(THREE, light, body = ENEMY_BODY, arms = body) {
+  const geo = droneGeometry(THREE, { ...DRONE_LOOK, body, arms, light, fine: !LEAN && !LEAN_DRONES, low: LEAN });
+  return [{ geo, mat: fleetMaterial(THREE, FLEET, { metalness: DRONE_LOOK.metalness, roughness: DRONE_LOOK.roughness }), offset: [0, 0, 0], swing: null, nav: true, look: { body, metalness: DRONE_LOOK.metalness, selfLight: DRONE_LOOK.selfLight } }, strobePart(THREE)];
 }
 
 function textSprite(THREE, text, color = '#ffffff') {
@@ -260,21 +167,18 @@ export function createActors(THREE, scene, world, settings) {
   LEAN_DRONES = !!settings.leanDrones;
   const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...o });
   // The other side.
-  const scanners = new Crowd(THREE, root, quadParts(THREE, M, 0xff3d3d, ENEMY_BODY), Math.round(settings.crowdCap / 2), { fly: 1 });
-  const swarm = new Crowd(THREE, root, quadParts(THREE, M, 0xff3d3d, ENEMY_BODY), Math.round(settings.crowdCap / 2), { fly: 1 });
+  const scanners = new Crowd(THREE, root, quadParts(THREE, 0xff3d3d, ENEMY_BODY), Math.round(settings.crowdCap / 2), { fly: 1 });
+  const swarm = new Crowd(THREE, root, quadParts(THREE, 0xff3d3d, ENEMY_BODY), Math.round(settings.crowdCap / 2), { fly: 1 });
   const wakeGeo = new THREE.PlaneGeometry(9, 30); wakeGeo.rotateX(-Math.PI / 2); wakeGeo.translate(0, 0, -21);
   const wakeTex = (() => { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d'); for (let y = 0; y < 128; y++) { const k = 1 - y / 128; const half = 4 + (y / 128) * 26; g.fillStyle = `rgba(255,255,255,${0.5 * k})`; g.fillRect(32 - half, y, 3, 1); g.fillRect(32 + half - 3, y, 3, 1); g.fillStyle = `rgba(255,255,255,${0.12 * k})`; g.fillRect(32 - half, y, half * 2, 1); } const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const wakeMat = new THREE.MeshBasicMaterial({ map: wakeTex, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false });
-  const boatParts = (hull, cabin, light, lightName) => LEAN || settings.leanCity ? [
-    { geo: new THREE.BoxGeometry(4.2, 1.8, 15), mat: M(hull, { metalness: 0.4, roughness: 0.4 }), offset: [0, 0.6, 0], swing: null },
-    { geo: new THREE.BoxGeometry(3.2, 1.8, 5), mat: M(cabin, { metalness: 0.7, roughness: 0.2, emissive: light, emissiveIntensity: 0.6 }), offset: [0, 2.3, -2], swing: null }
-  ] : [
-    { geo: new THREE.BoxGeometry(4.2, 1.8, 15), mat: M(hull, { metalness: 0.4, roughness: 0.4 }), offset: [0, 0.6, 0], swing: null },
-    { geo: wakeGeo, mat: wakeMat, offset: [0, 0.15, 0], swing: null, flat: true },
-    { geo: new THREE.BoxGeometry(3.2, 1.8, 5), mat: M(cabin, { metalness: 0.7, roughness: 0.2, emissive: light, emissiveIntensity: 0.35 }), offset: [0, 2.3, -2], swing: null },
-    { geo: new THREE.SphereGeometry(LAMP(0.45), 8, 6), mat: new THREE.MeshBasicMaterial({ color: lampColour(THREE, light) }), offset: [0, 3.6, -2], swing: null, flat: true, name: lightName }
+  // A boat: pointed hull, wheelhouse with lit windows, mast and lamps in one
+  // mesh, and its wake (not on Low).
+  const boatParts = (hull, cabin, light, [w, h, l] = [4.2, 1.8, 15]) => [
+    { geo: boatGeometry(THREE, { w, h, l, hull, cabin, light, cargo: l > 25 }), mat: fleetMaterial(THREE, FLEET, { roughness: 0.4, metalness: 0.15 }), offset: [0, h / 3, 0], swing: null },
+    ...(LEAN ? [] : [{ geo: wakeGeo, mat: wakeMat, offset: [0, 0.15, 0], swing: null, flat: true, wake: true }])
   ];
-  const darkBoats = new Crowd(THREE, root, boatParts(0x14161a, 0x1c1f26, 0xff3d3d), 24);
+  const darkBoats = new Crowd(THREE, root, boatParts(0x14161a, 0x1c1f26, 0xff3d3d), 24, { float: 1 });
   const signalMat = new THREE.MeshBasicMaterial({ color: 0xff3d3d });
   const trailMat = new THREE.MeshBasicMaterial({ color: 0xff3d3d, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
   const trailGeo = new THREE.CylinderGeometry(0.15, 0.9, 16, 8, 1, true); trailGeo.rotateX(Math.PI / 2); trailGeo.translate(0, 0, -8.5);
@@ -283,7 +187,7 @@ export function createActors(THREE, scene, world, settings) {
   // seams) slung under a dark carrier drone. Red is theirs.
   const seamMat = new THREE.MeshBasicMaterial({ color: 0xff3d3d });
   const workspaces = new Crowd(THREE, root, [
-    ...quadParts(THREE, M, 0xff3d3d, ENEMY_BODY),
+    ...quadParts(THREE, 0xff3d3d, ENEMY_BODY),
     { geo: new THREE.BoxGeometry(1.6, 1.1, 1.2), mat: M(0x1b1e24, { metalness: 0.5, roughness: 0.45 }), offset: [0, -1.5, 0], swing: null },
     { geo: new THREE.BoxGeometry(0.6, 0.14, 1.2), mat: M(0x1b1e24, { metalness: 0.5, roughness: 0.45 }), offset: [-0.45, -0.88, 0], swing: null },
     { geo: new THREE.BoxGeometry(1.64, 0.06, 1.24), mat: seamMat, offset: [0, -1.5, 0], swing: null, flat: true },
@@ -293,19 +197,17 @@ export function createActors(THREE, scene, world, settings) {
   // PG1's side.
   const SENTINEL_CAP = 64;
   // Gold arms, lit like the body: never a dark metal.
-  const sentinelParts = quadParts(THREE, M, PG1_COLORS.cyan, PG1_BODY, LEAN || LEAN_DRONES, PG1_COLORS.gold);
-  const goldArms = droneMat(M, PG1_COLORS.gold);
-  for (const p of sentinelParts) if (p.swing === 'yaw45' || p.swing === 'yaw-45') p.mat = goldArms;
+  const sentinelParts = quadParts(THREE, PG1_COLORS.cyan, PG1_BODY, PG1_COLORS.gold);
   // PG1's shield on its own hulls (from the brand asset), never on an enemy.
   const hullMat = world.brandTex ? new THREE.MeshBasicMaterial({ map: world.brandTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }) : null;
   const hullDecal = hullMat ? (() => { const g = new THREE.PlaneGeometry(0.8, 0.8); g.rotateX(-Math.PI / 2); return { geo: g, mat: hullMat, offset: [0, 0.16, 0], swing: null, flat: true }; })() : null;
   if (hullDecal && !LEAN && !LEAN_DRONES) sentinelParts.push(hullDecal);
   const sentinels = new Crowd(THREE, root, sentinelParts, SENTINEL_CAP, { fly: 1 });
-  const commander = new Crowd(THREE, root, hullDecal && !LEAN && !LEAN_DRONES ? [...quadParts(THREE, M, PG1_COLORS.gold, PG1_BODY), hullDecal] : quadParts(THREE, M, PG1_COLORS.gold, PG1_BODY), 1, { fly: 1 });
-  const repair = new Crowd(THREE, root, quadParts(THREE, M, PG1_COLORS.amber, PG1_BODY), 6, { fly: 1 });
-  const pilotParts = boatParts(0xf5f7fa, 0x6fd8ff, PG1_COLORS.cyan).map((p, i) => (i === 0 ? { ...p, geo: new THREE.BoxGeometry(2.6, 1.2, 8) } : p));
-  if (hullMat && !LEAN) { const g = new THREE.PlaneGeometry(1.6, 1.6); g.rotateY(Math.PI / 2); pilotParts.push({ geo: g, mat: hullMat, offset: [1.65, 2.3, -2], swing: null, flat: true }); }
-  const pilots = new Crowd(THREE, root, pilotParts, 3);
+  const commander = new Crowd(THREE, root, hullDecal && !LEAN && !LEAN_DRONES ? [...quadParts(THREE, PG1_COLORS.gold, PG1_BODY), hullDecal] : quadParts(THREE, PG1_COLORS.gold, PG1_BODY), 1, { fly: 1 });
+  const repair = new Crowd(THREE, root, quadParts(THREE, PG1_COLORS.amber, PG1_BODY), 6, { fly: 1 });
+  const pilotParts = boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.cyan, [2.6, 1.2, 8]);
+  if (hullMat && !LEAN) { const g = new THREE.PlaneGeometry(1.1, 1.1); g.rotateY(Math.PI / 2); pilotParts.push({ geo: g, mat: hullMat, offset: [1.02, 1.55, -1.1], swing: null, flat: true }); }
+  const pilots = new Crowd(THREE, root, pilotParts, 3, { float: 1 });
   const roverLight = new THREE.MeshBasicMaterial({ color: 0x6a6f75 });
   const rovers = new Crowd(THREE, root, [
     { geo: new THREE.BoxGeometry(3.2, 1.6, 4.8), mat: M(0xe9edf1, { metalness: 0.3, roughness: 0.4 }), offset: [0, 1.5, 0], swing: null },
@@ -314,9 +216,9 @@ export function createActors(THREE, scene, world, settings) {
     { geo: new THREE.BoxGeometry(2.4, 0.4, 0.2), mat: roverLight, offset: [0, 1.8, 2.45], swing: null, flat: true }
   ], 6);
   // Allies: lit boats and cargo ships (green), partner drones (green light).
-  const allyBoats = new Crowd(THREE, root, boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.green), 10);
-  const cargoShips = new Crowd(THREE, root, boatParts(0xe9edf1, 0x2a4a68, PG1_COLORS.green).map((p, i) => (i === 0 ? { ...p, geo: new THREE.BoxGeometry(7, 2.6, 30) } : p)), 4);
-  const partners = new Crowd(THREE, root, quadParts(THREE, M, PG1_COLORS.green, GRAPHITE), 12, { fly: 1 });
+  const allyBoats = new Crowd(THREE, root, boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.green), 10, { float: 1 });
+  const cargoShips = new Crowd(THREE, root, boatParts(0x8a2f22, 0xe9edf1, PG1_COLORS.green, [7, 2.6, 30]), 4, { float: 1 });
+  const partners = new Crowd(THREE, root, quadParts(THREE, PG1_COLORS.green, GRAPHITE), 12, { fly: 1 });
   const crowds = [scanners, swarm, darkBoats, signals, workspaces, sentinels, commander, repair, pilots, rovers, allyBoats, cargoShips, partners];
   const PG1_UNITS = [sentinels, commander, repair, pilots, rovers];
   const ENEMIES = [scanners, swarm, darkBoats, signals, workspaces];
@@ -544,6 +446,7 @@ export function createActors(THREE, scene, world, settings) {
   }
   const moveTo = (a, t, sp, dt) => { const dx = t.x - a.x; const dy = t.y - a.y; const dz = t.z - a.z; const d = Math.hypot(dx, dy, dz); if (d > 0.3) { const k = Math.min(1, (sp * dt) / d); a.x += dx * k; a.y += dy * k; a.z += dz * k; if (Math.hypot(dx, dz) > 0.5) a.heading = Math.atan2(dx, dz); } return d; };
   function update(dt, t, camera, { storm = 0 } = {}) {
+    FLEET.uTime.value = t % 3600;
     camTmp.copy(camera.position);
     const now = performance.now();
     for (const [id, g] of groups) {

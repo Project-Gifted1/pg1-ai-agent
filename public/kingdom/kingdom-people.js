@@ -110,7 +110,8 @@ export function walkerAttributes(THREE, n) {
   return { walk, legs, skin, hair };
 }
 
-export function walkerMaterial(THREE) {
+// lamp ({ value }): the street lamps' light on them after dark, as personMaterial's (kingdom-life.js).
+export function walkerMaterial(THREE, lamp = null) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
   const swing = `
     float pg1Swing(float limb, vec4 w, out float pivot, out float knee) {
@@ -124,6 +125,7 @@ export function walkerMaterial(THREE) {
     }
     vec3 pg1Rot(vec3 p, float a, float py) { float c = cos(a); float sn = sin(a); vec2 q = vec2(p.y - py, p.z); return vec3(p.x, py + q.x * c - q.y * sn, q.x * sn + q.y * c); }`;
   m.onBeforeCompile = (sh) => {
+    if (lamp) { sh.uniforms.uLampOn = lamp; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLampOn;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.8 + 0.05) * vec3(1.0, 0.84, 0.62) * uLampOn;'); }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\nattribute float aPart;\nattribute float aLimb;\nattribute vec4 aWalk;\nattribute vec3 aLegs;\nattribute vec3 aSkin;\nattribute vec3 aHair;\nvarying vec3 vPg1Col;\n${swing}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n{ float pv; float kn; float a = pg1Swing(aLimb, aWalk, pv, kn); objectNormal = pg1Rot(objectNormal, a, 0.0); }`)
