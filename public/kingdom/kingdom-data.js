@@ -160,6 +160,11 @@ export function eventLine(e) {
   return `${name}: ${what}${from}, ${verdictText(e)}${reason}${times}`;
 }
 
+// The Command Centre's strip: the same event in plain words that fit a phone,
+// what it was first and where from ("Flagged message from DE"). The whole
+// line, with the check's own name and reason, is one tap away in the City.
+export const miniLine = (e) => (e ? enemyLine(e).replace(/ from the fog$/, '') || eventLine(e) : '');
+
 // --- countries, flags and the words on screen ---------------------------------------
 // A flag from an ISO code (regional indicator letters); no code is "fog".
 export function flagOf(cc) {

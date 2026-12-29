@@ -41,15 +41,13 @@
   <!-- Passkeys (WebAuthn): sign in and add one (lib/security, /api/security). -->
   <script src="/security/passkey.js"></script>
   <link rel="preload" href="/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <!-- REPLY TYPE: Source Serif 4 (SIL OFL) from Google Fonts, for PG1's
-       replies only. Loaded without blocking the first paint; until it
-       arrives (or if it never does) replies use Georgia. -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link id="reply-font" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" media="print" onload="this.media='all'">
+  <!-- REPLY TYPE: Source Serif 4 (SIL OFL), for PG1's replies only, served from
+       this app like the other fonts: no visitor's address goes to a font host. -->
   <style>
     /* FONTS: self-hosted (public/fonts, latin subset, SIL OFL - licences
        alongside). Only the weights actually used below are shipped. */
+    @font-face { font-family: "Source Serif 4"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("/fonts/source-serif-4-latin-opsz-normal.woff2") format("woff2"); }
+    @font-face { font-family: "Source Serif 4"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("/fonts/source-serif-4-latin-opsz-italic.woff2") format("woff2"); }
     @font-face { font-family: "Inter"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/inter-latin-400-normal.woff2") format("woff2"); }
     @font-face { font-family: "Inter"; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/inter-latin-500-normal.woff2") format("woff2"); }
     @font-face { font-family: "Inter"; font-style: normal; font-weight: 600; font-display: swap; src: url("/fonts/inter-latin-600-normal.woff2") format("woff2"); }
@@ -400,6 +398,8 @@
     .auto-wrap { display: inline-flex; align-items: center; gap: 2px; margin-right: 2px; }
     .auto-wrap[hidden] { display: none; }
     .auto-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px 0 8px; border: 1px solid var(--border-strong); border-radius: var(--r-full); background: var(--surface-2); color: var(--text-2); font: 600 0.72rem/1 var(--font-sans, inherit); letter-spacing: 0.06em; cursor: pointer; }
+    .auto-toggle { position: relative; }
+    .auto-toggle::before { content: ""; position: absolute; inset: -7px -2px; } /* a 46px target for a thumb */
     .auto-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     .auto-toggle .auto-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex-shrink: 0; }
     .auto-toggle[aria-checked="true"] { border-color: var(--gold-line); color: var(--text); background: var(--gold-soft); }
@@ -796,7 +796,8 @@
     .drawer-row-actions { justify-content: flex-start; flex-wrap: wrap; min-height: 0; padding-top: 0; padding-bottom: var(--sp-3); }
     .drawer-row-actions .handoff-btn { min-height: 40px; padding: 0 var(--sp-3); font-size: var(--fs-xs); }
     .drawer-row-actions .handoff-btn.is-primary { flex: 0 0 auto; }
-    .drawer-row .select { min-width: 0; flex-shrink: 1; }
+    .drawer-row .select { flex: 0 0 auto; max-width: 62%; padding-left: 10px; padding-right: 26px; background-position: right 7px center; font-size: 0.86rem; }
+    .drawer-row:has(.select) .drawer-row-label { white-space: normal; line-height: 1.25; min-width: 0; }
     .drawer-row-label .icon { color: var(--text-2); }
     .drawer-foot { margin-top: auto; padding: 0 var(--sp-3); font-size: var(--fs-xs); color: var(--text-3); }
 
@@ -3210,7 +3211,7 @@
     <div class="matrix-card">
       <div class="modal-head">
         <h2 id="cmd-title">Commands</h2>
-        <p class="modal-note">Every command PG1 has, by area. Search, open an area, tap Run; a command that needs details opens a short form, and one that spends money or changes production asks you to confirm.</p>
+        <p class="modal-note">Search or open an area, then tap Run. Anything that spends money or changes production asks you first.</p>
       </div>
       <button type="button" class="icon-btn modal-close" aria-label="Close" data-dialog-close onclick="triggerHaptic(40); closeCommandPanel()"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       <div id="cmd-panel-list" class="cmd-panel-list"></div>
@@ -7072,6 +7073,7 @@
     }
 
     function startHomeContext() {
+      wakeServer();
       loadHomeContext();
       startKingdomMini();
       if (homeContextTimer === null) {
@@ -7142,6 +7144,18 @@
       say.textContent = avatarLine(avatarMood());
       avatarSayTimer = setTimeout(() => { say.textContent = ''; }, 4500);
     }
+    // WAKE THE SERVER: after a quiet spell the first message waited about 4 s for
+    // the server to start (29 Dec). Opening PG1, coming back to it or tapping
+    // the message box starts it early: one empty request, at most every 4
+    // minutes, for the signed-in operator only.
+    const WAKE_EVERY_MS = 240000; let wokeAt = 0;
+    function wakeServer() {
+      if (!sessionUser || document.hidden || navigator.onLine === false || Date.now() - wokeAt < WAKE_EVERY_MS) return;
+      wokeAt = Date.now(); fetch('/api/chat', { method: 'OPTIONS', cache: 'no-store' }).catch(() => { wokeAt = 0; });
+    }
+    document.addEventListener('visibilitychange', wakeServer);
+    document.addEventListener('focusin', (e) => { if (e.target && e.target.id === 'prompt-input') wakeServer(); });
+
     function startAvatar() { if (!avatarTimer) avatarTimer = setInterval(avatarTick, 110); avatarMotion(); }
     // HIS MOVEMENT (/avatar-motion.js): he turns his head for a reason, never
     // for show. Loaded once the page is ready; without it he stays a still.
@@ -10358,7 +10372,8 @@
       return commandRegistry.commands.filter((c) => signedIn || !c.operatorOnly);
     }
     function commandCardHtml(c) {
-      const badges = (c.operatorOnly ? '<span class="lx-badge" data-tone="gold">Operator</span>' : '')
+      // Only the operator sees operator commands, so only the exceptions are marked.
+      const badges = (c.operatorOnly ? '' : '<span class="lx-badge" data-tone="idle">Public</span>')
         + (c.dangerous ? '<span class="lx-badge" data-tone="err">Confirms</span>' : '');
       const search = `${c.command} ${c.description}`.toLowerCase();
       return `<article class="lx-card cmd-card" data-command="${escapeHTML(c.command)}" data-search="${escapeHTML(search)}"${c.dangerous ? ' data-tone="err"' : ''}>`
