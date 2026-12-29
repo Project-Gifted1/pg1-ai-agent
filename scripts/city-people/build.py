@@ -153,7 +153,9 @@ def person(kind,lod):
         m=nb[q].mean(0); m/=np.linalg.norm(m); return bvh.ray_cast(tuple(c+m*0.01),tuple(m),1.6)[0] is not None
     # no inside of the mouth
     keepH=[q for q in keepH if not cav(q)]
-    Q,T=reduce(P,keepH,L(1500))
+    # Under the clothes, tucked in: no skin or waistband through a top.
+    PH=P-nb*(0.13*np.clip((neck[1]-0.05*K-P[:,1])/(0.25*K),0,1))[:,None]
+    Q,T=reduce(PH,keepH,L(1500))
     tone=np.ones((len(Q),3)); e=eyeL
     lip=np.zeros(N)
     for n,v in RAW.items():
@@ -203,6 +205,7 @@ def person(kind,lod):
             want*=max(K,.72)
             t=0.65*max(0,min(1,(hip[1]-1.2*K-y)/(1.5*K))); nr=max(r,0)*(1-t)+max(r,want)*t; d*=nr/max(r,1e-6); CL[i,0]=c[0]+d[0]; CL[i,2]=c[2]+d[1]
     hm=ids(leg); hm=hm[CL[hm,1]<ankY+0.12]; CL[hm,1]=ankY-0.10
+    CL=CL-normals(CL,tights)*(0.16*np.clip((CL[:,1]-hipY-0.02)/(0.2*K),0,1))[:,None]
     Q,T=reduce(CL,leg,L(780)); emit(Q,T,'trousers',src=(CL,ids(leg)))
     # --- shoes: a hull round each foot
     for k in(0,1):
