@@ -29,7 +29,7 @@
   </script>
   <title>Project-Gifted1™</title>
   <link rel="icon" href="/brand/pg1-shield.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/brand/pg1-icon-192.png">
+  <link rel="apple-touch-icon" href="/brand/pg1-badge-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <!-- The Living lab style, shared by the Command Centre surfaces (the
        command panel, the error log, the check result card). -->
@@ -373,11 +373,9 @@
       padding-left: var(--sp-1);
       transition: opacity var(--dur-3) var(--ease-out), visibility 0s;
     }
-    /* EMPTY STATE: the large mark and the subtitle already carry brand and
-       status, so the header keeps only its buttons and blends into the page.
-       Hiding is instant; the lockup and dot fade back in with the first
-       message (instant under reduced motion, via the global rule). */
-    body:has(#chat-container > .message-bubble.welcome:only-child) .brand-wrap { opacity: 0; visibility: hidden; transition: none; }
+    /* EMPTY STATE: PG1 himself stands above the greeting, so the wordmark
+       sits in the header there too, and the header blends into the page.
+       In a chat his face takes its place on a narrow phone. */
     body:has(#chat-container > .message-bubble.welcome:only-child) .app-header { border-bottom-color: transparent; }
     .brand { display: block; line-height: 0; }
 
@@ -1643,14 +1641,48 @@
     .message-bubble.welcome:not(:only-child) { display: none; }
     .message-bubble.welcome > .msg-timestamp { display: none; }
     .welcome .lockup { margin: 0 auto var(--sp-6); }
+    /* PG1's avatar: a stack of cut-out frames, one shown at a time. His
+       shoulders fade into whatever the page's background is. */
+    .pg1-avatar { all: unset; box-sizing: border-box; position: relative; display: block; cursor: pointer; -webkit-tap-highlight-color: transparent; --pa-glow: 255, 176, 40; }
+    .pg1-avatar[data-mood="thinking"], .pg1-avatar[data-mood="working"] { --pa-glow: 60, 160, 255; }
+    .pg1-avatar[data-mood="alert"] { --pa-glow: 255, 60, 45; }
+    .welcome .pg1-avatar { height: clamp(104px, 23.5svh, 236px); aspect-ratio: 1; margin: 0 auto calc(-1 * var(--sp-2)); }
+    .welcome .pg1-avatar::before { content: ""; position: absolute; inset: -6% -22% 0; background: radial-gradient(closest-side, rgba(var(--pa-glow), .2), rgba(var(--pa-glow), .06) 55%, transparent); transition: opacity .5s; }
+    .pg1-avatar:focus-visible .pa-body { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 24px; }
+    .pa-body { position: absolute; inset: 0; display: block; }
+    .pa-body img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .28s ease; }
+    .pa-body img.is-on { opacity: 1; } .pa-body.is-quick img { transition: none; }
+    .welcome .pa-body { -webkit-mask: linear-gradient(#000 62%, transparent 97%), linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); -webkit-mask-composite: source-in; mask: linear-gradient(#000 62%, transparent 97%), linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); mask-composite: intersect; }
+    /* On the light page a fade to white looks like fog on dark armour, so
+       there he stands in a navy roundel with a gold rim, his head above it. */
+    :root[data-theme="light"] .welcome .pg1-avatar { margin-bottom: var(--sp-3); }
+    :root[data-theme="light"] .welcome .pg1-avatar::before { inset: 14% 7% 0; border-radius: 50%; background: radial-gradient(circle at 50% 30%, #2f5fc0, #12295c 58%, #0a1737); box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(var(--pa-glow), .85), 0 14px 30px -12px rgba(16, 34, 80, .55); }
+    :root[data-theme="light"] .welcome .pa-body { -webkit-mask: linear-gradient(#000 0 57%, transparent 57%), radial-gradient(43% 43% at 50% 57%, #000 99%, transparent); -webkit-mask-composite: source-over; mask: linear-gradient(#000 0 57%, transparent 57%), radial-gradient(43% 43% at 50% 57%, #000 99%, transparent); mask-composite: add; }
+    :root[data-theme="light"] .welcome .pg1-avatar { height: clamp(104px, 21.5svh, 236px); }
+    @media (max-height: 700px) { .welcome .pg1-avatar, :root[data-theme="light"] .welcome .pg1-avatar { height: 17svh; } }
+    .pg1-avatar.is-mini { display: none; width: 38px; height: 38px; flex: none; border-radius: 50%; overflow: hidden; background: radial-gradient(circle at 50% 35%, rgba(var(--pa-glow), .34), #0b1224 72%); box-shadow: 0 0 0 1.5px rgba(var(--pa-glow), .7); transition: box-shadow .4s; }
+    .pg1-avatar.is-mini .pa-body { inset: 0 -22% -44%; filter: brightness(1.25); } .pg1-avatar.is-mini:focus-visible { box-shadow: var(--focus-ring); }
+    body:has(#chat-container > .message-bubble:not(.welcome)) .pg1-avatar.is-mini { display: block; }
+    @media (max-width: 439px) { body:has(#chat-container > .message-bubble:not(.welcome)) .brand { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+    .pa-say { position: fixed; z-index: 60; left: 50%; top: 120px; transform: translateX(-50%); width: max-content; max-width: min(300px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border-strong); box-shadow: var(--shadow-2); color: var(--text); font-family: var(--font-sans); font-size: var(--fs-sm); line-height: 1.4; text-align: center; }
+    .pa-say:empty { display: none; }
+    @media (prefers-reduced-motion: no-preference) {
+      .welcome .pa-body { animation: pa-breathe 5.2s ease-in-out infinite; transform-origin: 50% 100%; }
+      .welcome .pg1-avatar[data-mood="thinking"]::before, .welcome .pg1-avatar[data-mood="speaking"]::before, .welcome .pg1-avatar[data-mood="alert"]::before { animation: pa-pulse 2.2s ease-in-out infinite; }
+    }
+    @media (prefers-reduced-motion: reduce) { .pa-body img { transition: none; } }
+    @keyframes pa-breathe { 50% { transform: translateY(-1.2%) scale(1.012); } }
+    @keyframes pa-pulse { 50% { opacity: .45; } }
     .welcome .pg1-mark { display: none; } /* empty state saved by an earlier preview build */
+    body:has(#chat-container > .message-bubble.welcome:only-child) .brand-wrap { --lockup-h: 19px; gap: 7px; }
+    .auto-toggle { white-space: nowrap; }
     .welcome-title { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; line-height: var(--lh-tight); color: var(--text); }
     .welcome .message-text { margin: var(--sp-2) auto 0; max-width: 26rem; color: var(--text-2); white-space: normal; }
     .welcome-suggestions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: var(--sp-2);
-      margin-top: var(--sp-8);
+      margin-top: var(--sp-4);
       text-align: left;
     }
     .suggestion {
@@ -1658,8 +1690,8 @@
       flex-direction: column;
       align-items: flex-start;
       gap: var(--sp-3);
-      min-height: 96px;
-      padding: var(--sp-4);
+      min-height: 92px;
+      padding: var(--sp-3) var(--sp-4);
       background: var(--surface-1);
       border: 1px solid var(--border);
       border-radius: var(--r-lg);
@@ -1675,8 +1707,14 @@
     .suggestion:hover { border-color: var(--gold-line); background: var(--surface-2); }
     .suggestion:active { transform: scale(0.98); }
     .suggestion:focus-visible { border-radius: var(--r-lg); }
+    @media (max-width: 599px) {
+      .message-bubble.welcome { padding: var(--sp-2) 0; }
+      .suggestion { flex-direction: row; align-items: flex-start; gap: 10px; min-height: 74px; padding: var(--sp-3); }
+      .suggestion > .icon { flex: none; width: 20px; height: 20px; margin-top: 1px; } .suggestion > .icon:first-child + span { margin-top: 0; }
+      .suggestion strong { overflow-wrap: anywhere; }
+    }
     /* chat saved during the first redesign pass laid suggestions out in a row */
-    .suggestion > .icon:first-child + span { margin-top: auto; }
+    @media (min-width: 600px) { .suggestion > .icon:first-child + span { margin-top: auto; } }
     /* live home text (loadHomeContext): a short fade when it replaces
        today's defaults */
     .welcome .is-home-swap { animation: home-swap 240ms ease-out; }
@@ -3042,9 +3080,21 @@
       box-shadow: var(--shadow-2);
     }
     #vision-caption.is-paused { color: var(--danger-text); border-color: var(--danger-text); }
+  
+    /* Opening screen, only when PG1 is opened from its badge (installed): the shield, a sweep of light, gone in about a second. CSS only, so it can't get stuck, and taps go through it. */
+    .app-open { display: none; }
+    @media (display-mode: standalone) {
+      .app-open { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: #0a0a0b; pointer-events: none; animation: app-open-out .35s .85s ease-in forwards; }
+      .app-open i { position: relative; width: min(56vw, 220px); aspect-ratio: 1; border-radius: 24%; overflow: hidden; background: url(/brand/pg1-open.webp) center / cover; }
+      .app-open i::after { content: ""; position: absolute; inset: -20%; background: linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, .55) 50%, transparent 58%); transform: translateX(-90%); animation: app-open-sweep .7s .1s ease-in-out forwards; }
+    }
+    @media (display-mode: standalone) and (prefers-reduced-motion: reduce) { .app-open { animation-duration: .01s; } .app-open i::after { display: none; } }
+    @keyframes app-open-out { to { opacity: 0; visibility: hidden; } }
+    @keyframes app-open-sweep { to { transform: translateX(90%); } }
   </style>
 </head>
 <body>
+  <div class="app-open" aria-hidden="true"><i></i></div>
 
   <!-- ICON SPRITE: PG1's own line icons (drawn for this app, no third-party
        set), referenced with <use href="#i-...">. All share one 24px grid,
@@ -3362,6 +3412,7 @@
   <header class="app-header">
     <button type="button" id="drawer-btn" class="icon-btn" onclick="triggerHaptic(); toggleDrawer()" aria-label="Open menu" aria-expanded="false" aria-controls="app-drawer"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
     <div class="brand-wrap">
+      <button type="button" class="pg1-avatar is-mini" data-mood="idle" aria-label="PG1. Tap to see what he is doing" onclick="avatarSay(this)"><span class="pa-body" aria-hidden="true"></span></button>
       <h1 class="brand" aria-label="PG1"><svg class="lockup" aria-hidden="true" focusable="false"><use href="#pg1-lockup"/></svg></h1>
       <span id="header-status-dot" class="status-dot-mini" role="img" aria-label="Status: ACTIVE | API LINKED" data-state="green"></span>
     </div>
@@ -3542,7 +3593,8 @@
   <template id="welcome-template">
     <div class="message-bubble welcome" id="welcome-bubble">
       <span class="msg-timestamp" id="welcome-timestamp"></span>
-      <svg class="lockup is-md" aria-hidden="true" focusable="false"><use href="#pg1-lockup"/></svg>
+      <!-- PG1 himself (the PG1 AVATAR script): his mood is what PG1 is really doing. -->
+      <button type="button" class="pg1-avatar" data-mood="idle" aria-label="PG1. Tap to hear what he is doing" onclick="avatarSay(this)"><span class="pa-body" aria-hidden="true"><img class="is-on" data-frame="idle" src="/brand/avatar/idle.webp" alt="" width="600" height="600" decoding="async"></span></button>
       <h2 class="welcome-title" id="welcome-title">Good to see you, operator</h2>
       <div class="message-text">PG1 is online. Ask anything, or pick a starting point.</div>
       <div class="welcome-suggestions" role="group" aria-label="Suggested directives">
@@ -6989,7 +7041,7 @@
         const data = await res.json();
         const home = data && data.home;
         if (!home || typeof home.subtitle !== 'string' || !validHomeCards(home.cards) || !sessionUser) return;
-        homeLive = { subtitle: home.subtitle, cards: home.cards };
+        homeLive = { state: String(home.state || ''), subtitle: home.subtitle, cards: home.cards };
         applyHomeContext(true);
       } catch (e) {
         // Unreachable: the defaults stay.
@@ -7006,6 +7058,69 @@
       }
     }
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && welcomeShowing()) loadHomeContext(); });
+
+    // PG1 AVATAR. His mood is only ever what PG1 is really doing: speaking
+    // while a reply is heard, thinking while one is on its way, alert when
+    // the City's threat level is a storm or production needs a look, working
+    // while a lab or sandbox run is going, and otherwise watching. He reads
+    // the page's own state a few times a second and asks the server nothing.
+    const AVATAR_FRAMES = { idle: ['idle', 'blink'], thinking: ['thinking'], working: ['working'], speaking: ['speaking', 'speaking2'], alert: ['alert'] };
+    const avatarStill = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    let avatarTimer = null; let avatarBlinkAt = 0; let avatarSayTimer = null;
+    function avatarMood() {
+      if (isVoicePlaying()) return 'speaking';
+      if (inFlightDirectives.size > 0) return 'thinking';
+      const strip = document.getElementById('kingdom-mini');
+      if (strip && !strip.hidden && strip.dataset.level === 'storm') return 'alert';
+      const state = homeLive && sessionUser ? homeLive.state : '';
+      if (state === 'deploy_failed' || state === 'errors') return 'alert';
+      return state === 'experiments' ? 'working' : 'idle';
+    }
+    function avatarShow(el, frame, quick) {
+      const body = el.querySelector('.pa-body'); if (!body) return;
+      let img = body.querySelector(`img[data-frame="${frame}"]`);
+      if (!img) { img = new Image(); img.alt = ''; img.decoding = 'async'; img.dataset.frame = frame; img.src = `/brand/avatar/${frame}.webp`; body.append(img); }
+      // Never a gap: the old frame stays until the new one is ready.
+      if (!img.complete || !img.naturalWidth || img.classList.contains('is-on')) return;
+      body.classList.toggle('is-quick', !!quick);
+      body.querySelectorAll('img.is-on').forEach((x) => x.classList.remove('is-on')); img.classList.add('is-on');
+    }
+    function avatarTick() {
+      if (document.hidden) return;
+      const mood = avatarMood(); const now = Date.now(); const frames = AVATAR_FRAMES[mood];
+      let frame = frames[0];
+      if (!avatarStill && mood === 'speaking') frame = frames[Math.floor(now / 170) % 2];
+      if (!avatarStill && mood === 'idle') { if (now > avatarBlinkAt + 170) avatarBlinkAt = now + 3500 + Math.random() * 4000; else if (now >= avatarBlinkAt) frame = 'blink'; }
+      document.querySelectorAll('.pg1-avatar').forEach((el) => {
+        if (el.dataset.mood !== mood) el.dataset.mood = mood;
+        if (!el.offsetParent) return;
+        avatarShow(el, frame, mood === 'speaking' || mood === 'idle');
+      });
+    }
+    function avatarLine(mood) {
+      const live = homeLive && sessionUser ? homeLive.subtitle : '';
+      if (mood === 'speaking') return 'Reading this to you. Tap Stop if you\'ve heard enough.';
+      if (mood === 'thinking') return 'Working out your answer.';
+      const strip = document.getElementById('kingdom-mini');
+      if (mood === 'alert' && strip && !strip.hidden && strip.dataset.level === 'storm') return 'The threat level is high right now. Tap the strip above to watch it in PG1 City.';
+      if (mood !== 'idle') return live || 'Keeping watch.';
+      const auto = document.getElementById('auto-toggle'); const count = document.getElementById('auto-count');
+      if (!sessionUser || !auto || auto.getAttribute('aria-checked') !== 'true') return 'Keeping watch.';
+      const n = count && !count.hidden ? parseInt(count.textContent, 10) || 0 : 0;
+      return n > 0 ? `Keeping watch. I've done ${n} ${n === 1 ? 'thing' : 'things'} on my own today.` : 'Keeping watch. Auto mode is on.';
+    }
+    function avatarSay(el) {
+      triggerHaptic(20);
+      let say = document.getElementById('pa-say');
+      if (!say) { say = document.createElement('div'); say.id = 'pa-say'; say.className = 'pa-say'; say.setAttribute('role', 'status'); document.body.append(say); }
+      clearTimeout(avatarSayTimer);
+      if (say.textContent) { say.textContent = ''; return; }
+      const box = el.getBoundingClientRect();
+      say.style.top = `${Math.round(el.classList.contains('is-mini') ? box.bottom + 10 : box.bottom - 18)}px`;
+      say.textContent = avatarLine(avatarMood());
+      avatarSayTimer = setTimeout(() => { say.textContent = ''; }, 4500);
+    }
+    function startAvatar() { if (!avatarTimer) avatarTimer = setInterval(avatarTick, 110); }
 
     // EMPTY STATE: a fresh session and Clear chat both show the greeting
     // from <template id="welcome-template">.
@@ -7031,6 +7146,7 @@
       refreshWelcomeSubtitle();
       applyHomeCards(false);
     }
+    startAvatar();
 
     // APPEARANCE: System / Light / Dark, saved per device. The <head> script
     // already set data-theme before first paint; this keeps the drawer

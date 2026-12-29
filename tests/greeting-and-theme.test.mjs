@@ -368,10 +368,12 @@ test('theme: the light theme overrides every colour token and keeps the shield g
 
 // --- empty-state header ---
 
-test('header: lockup and status dot hide (and the border goes) only while the empty state is up', () => {
+test('header: on the empty state the wordmark stays, PG1 himself is above the greeting, and the border goes', () => {
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
   const when = 'body:has(#chat-container > .message-bubble.welcome:only-child)';
-  assert.ok(css.includes(`${when} .brand-wrap { opacity: 0; visibility: hidden; transition: none; }`));
+  assert.ok(!css.includes(`${when} .brand-wrap { opacity: 0`), 'PG1 stands where the large mark was, so the wordmark shows in the header');
+  const welcome = html.slice(html.indexOf('<template id="welcome-template">'), html.indexOf('</template>', html.indexOf('<template id="welcome-template">')));
+  assert.match(welcome, /class="pg1-avatar"/); assert.doesNotMatch(welcome, /pg1-lockup/);
   assert.ok(css.includes(`${when} .app-header { border-bottom-color: transparent; }`));
   // the menu button, ➕ button and badge sit outside .brand-wrap, so they stay
   const brand = html.slice(html.indexOf('<div class="brand-wrap">'), html.indexOf('<div class="header-btn-wrap">'));
