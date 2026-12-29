@@ -62,6 +62,20 @@ test('Listen: PG1 reads the report in the chosen voice, on a tap only; his mouth
   assert.match(await page.evaluate(() => document.querySelector('.report-card .message-text').innerText), /Every check that counts has passed/);
   await page.close();
 });
+test('he points at each line while it is read: in order, board and list together, and stops when the voice does', { skip }, async () => {
+  const page = await open('no-preference');
+  // Ten seconds of quiet sound: long enough to see him go down the list.
+  const n = 480000; const wav = Buffer.alloc(44 + n); wav.write('RIFF', 0); wav.writeUInt32LE(36 + n, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n, 40);
+  await page.route('**/api/chat', (route) => route.fulfill({ json: { audio: wav.toString('base64'), audioMimeType: 'audio/wav', audioStatus: 'SUCCESS' } }));
+  await page.evaluate(() => { window.seen = []; const card = document.querySelector('.report-card'); setInterval(() => { const rows = [...card.querySelectorAll('.ps-row')].findIndex((r) => r.classList.contains('is-read')); const li = [...card.querySelectorAll('.report-points li')].findIndex((r) => r.classList.contains('is-read')); const last = window.seen.at(-1); if (rows >= 0 && (!last || last.row !== rows)) window.seen.push({ row: rows, li, card }); const cur = window.seen.at(-1);
+    if (rows >= 0 && cur) { const d = card.querySelector('.ps-dot').getBoundingClientRect(); const b = card.querySelectorAll('.ps-box')[rows].getBoundingClientRect(); cur.off = Math.hypot(d.x + d.width / 2 - b.x, d.y + d.height / 2 - (b.y + b.height / 2)) / b.width; } }, 40); });
+  await page.locator('.report-card').first().locator('.report-listen').click();
+  await page.waitForFunction(() => window.seen.length === 4, null, { timeout: 12000 }); await page.waitForTimeout(500);
+  const seen = await page.evaluate(() => window.seen.map(({ row, li, off }) => ({ row, li, off })));
+  assert.deepEqual(seen.map((s) => [s.row, s.li]), [[0, 0], [1, 1], [2, 2], [3, 3]]); assert.ok(seen.every((s) => s.off < 1), `the pointer's tip reaches the line: ${JSON.stringify(seen)}`);
+  await page.locator('.report-card').first().locator('.report-listen').click(); await page.waitForFunction(() => !document.querySelector('.is-read, .is-pointing'));
+  await page.close();
+});
 test('reduced motion: he stands still and the result is all there', { skip }, async () => {
   const page = await open('reduce');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.report-card, .report-card *')].filter((e) => getComputedStyle(e).animationName.startsWith('ps-')).length), 0);
