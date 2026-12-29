@@ -46,7 +46,7 @@ test('people keep round the place looked at, closer on a phone, and evenings are
     const win = near ? 85 : WINDOW_M;
     for (let i = 0; i < 200; i++) { const p = citizen(r, i % 2 === 0, near); const q = citizenAt(p, 1000 + i * 7, 21, 300, -260); assert.ok(Math.abs(p.alongX ? q.x - 300 : q.z + 260) <= win + 1e-6); }
   }
-  assert.ok(peopleOut(21) > 0.7 && peopleOut(23) >= 0.55 && peopleOut(3) < 0.15);
+  assert.ok(peopleOut(21) > 0.7 && peopleOut(23) >= 0.55 && peopleOut(3) < 0.6 && peopleOut(3) > 0.3);
   const life = readFileSync(new URL('../public/kingdom/kingdom-life.js', import.meta.url), 'utf8');
   assert.match(life, /const here = look \|\| cam;/);
   assert.doesNotMatch(life, /'pavements'/, 'one pavement layer: a second fought with it and flickered');

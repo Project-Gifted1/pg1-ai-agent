@@ -132,7 +132,9 @@ export function taxiCabinGeometry(THREE) {
 // A whole boat, its waterline at y -h/2 .. : hull, a dark bottom, deck, a
 // wheelhouse with a lit window band, a mast and its lamps. cargo: boxes on
 // the deck and the wheelhouse aft.
-export function boatGeometry(THREE, { w, h, l, hull, cabin, light, cargo = false }) {
+// lit: a boat a real event brought. A strip of its light along both sides, a
+// brighter lamp on the mast and one at the bow, so it reads from high up at night.
+export function boatGeometry(THREE, { w, h, l, hull, cabin, light, cargo = false, lit = false }) {
   const H = rgb(THREE, hull); const C = rgb(THREE, cabin); const Lc = rgb(THREE, light); const top = h / 2;
   const cl = cargo ? l * 0.13 : l * 0.34; const ch = cargo ? h * 1.5 : h; const cz = cargo ? -l * 0.38 : -l * 0.1; const cw = w * 0.74;
   const parts = [
@@ -143,9 +145,10 @@ export function boatGeometry(THREE, { w, h, l, hull, cabin, light, cargo = false
     { g: box(THREE, cw * 1.02, ch * 0.3, cl * 0.72, 0, top + ch * 0.62, cz - cl * 0.05), col: [1, 0.8, 0.5], glow: 0.9 },
     { g: box(THREE, cw * 1.12, 0.12, cl * 0.9, 0, top + ch, cz - cl * 0.05), col: H, glow: 0.06 },
     { g: box(THREE, 0.12, h * 1.1, 0.12, 0, top + ch + h * 0.55, cz), col: [0.3, 0.31, 0.33] },
-    { g: lamp(THREE, 0.24, 0, top + ch + h * 1.15, cz), col: Lc, glow: 4 },
+    { g: lamp(THREE, lit ? 0.62 : 0.24, 0, top + ch + h * 1.15, cz), col: Lc, glow: 4 },
     { g: lamp(THREE, 0.17, w * 0.4, top + 0.35, l * 0.22), col: [1, 0.1, 0.06], glow: 4 }, { g: lamp(THREE, 0.17, -w * 0.4, top + 0.35, l * 0.22), col: [0.1, 1, 0.35], glow: 4 }
   ];
+  if (lit) { for (const s of [-1, 1]) parts.push({ g: box(THREE, 0.2, 0.3, l * 0.66, s * w * 0.49, top + 0.08, -l * 0.16), col: Lc, glow: 2.6 }); parts.push({ g: box(THREE, w * 0.86, 0.3, 0.2, 0, top + 0.08, -l * 0.49), col: Lc, glow: 2.6 }, { g: lamp(THREE, 0.4, 0, top + 0.7, l * 0.4), col: Lc, glow: 4 }); }
   if (cargo) { const cols = [[0.55, 0.12, 0.06], [0.05, 0.2, 0.45], [0.6, 0.38, 0.05], [0.12, 0.32, 0.2]]; for (let i = 0; i < 6; i++) parts.push({ g: box(THREE, w * 0.37, 1.7 + (i % 3 === 1 ? 1.7 : 0), l * 0.17, (i % 2 ? 1 : -1) * w * 0.195, top + 0.85 + (i % 3 === 1 ? 0.85 : 0), -l * 0.23 + Math.floor(i / 2) * l * 0.18), col: cols[i % 4], glow: 0.05 }); }
   return cat(THREE, parts);
 }
