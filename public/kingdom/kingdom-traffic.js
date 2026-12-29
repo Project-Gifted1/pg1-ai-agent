@@ -38,6 +38,7 @@
 // path.js footprint and boxesOverlap): overlaps() is what the tests run.
 
 import { footprint, boxesOverlap } from '../sandbox/vehicle-path.js';
+import { CITY_LANE } from './kingdom-river.js';
 
 export const GRID = 160;
 export const ROAD_W = 16;
@@ -354,7 +355,7 @@ export function createTraffic({ density = 1, seed = 11, cols = 6, rowsNorth = 4,
 
   // --- boats ---
   const boatList = [];
-  const RIVER_LANES = [{ z: RIVER_Z - 8, dir: 1 }, { z: RIVER_Z + 8, dir: -1 }];
+  const RIVER_LANES = [{ z: RIVER_Z - CITY_LANE, dir: 1 }, { z: RIVER_Z + CITY_LANE, dir: -1 }]; // clear of the event boats' strips and the pier (kingdom-river.js)
   const RIVER_END = 1400;
   // Seven boats a lane over the city stretch, so a shot along the river has some in it.
   const BOATS_PER_LANE = 7;

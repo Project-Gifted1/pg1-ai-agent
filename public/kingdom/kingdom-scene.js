@@ -512,6 +512,11 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
   // moves in close when an event plays, then pulls back.
   let focusId = null; let director = true; let lastCut = 0; let captionEvent = null; let lastLive = 0;
   container.dataset.director = 'on';
+  // Quiet moments: the director goes down to the embankment, where the people
+  // are, for STREET_S, then back up to the aerial view for HOME_S. From over the
+  // water, so no building is ever in the way.
+  const HOME_S = 14; const STREET_S = 12; const STREETS = [[62, 71], [-70, 71], [118, 71]];
+  let quietFrom = null; let streetN = 0; let onStreet = false;
   const ndc = new THREE.Vector2();
   const controls = createControls(THREE, canvas, camera, {
     onTap(x, y) {
@@ -534,6 +539,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     container.dataset.focus = id || '';
     if (onFocus) onFocus(e || null);
     if (onCaption) onCaption(e || null);
+    quietFrom = id ? null : performance.now() - HOME_S * 1000; onStreet = false; // after an event: straight to the street
     if (!id) { controls.flyTo({ target: home, dist: HV.dist, theta: HV.theta, phi: HV.phi }); actors.commanderTo(null); }
     else if (e && e.severity === 'high') { const p = actors.whereIs(id); if (p) actors.commanderTo(p); }
   }
@@ -740,7 +746,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     }
     if (!lazyStarted && (Number(container.dataset.frames) || 0) > 20) { lazyStarted = true; loadLazy(); }
     if (now - envAt > 180000) { envAt = now; refreshEnv(); lastNight = Math.max(sky.night, dark * 0.6); if (post && post.setNight) post.setNight(lastNight); }
-    actors.update(dt, t, camera, { storm: alarm });
+    actors.update(dt, t, camera, { storm: alarm, air: life.air ? life.air() : null });
     life.update(dt, t, { dark, dusk, light, hour: lightMode === 'dusk' ? 19.5 : dublinHour(Date.now()), wet: wx.state.wet, rain: wx.state.rain, wind: wx.state.wind, external: actors.riverBoats ? actors.riverBoats() : [], cam: camera.position, look: controls.target });
     // Windows by the hour in Dublin, and the day's weather (scenery), every few seconds.
     if (now - ambientAt > 5000) {
@@ -766,7 +772,15 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     if (focusId) {
       const p = actors.whereIs(focusId);
       // A close-up framed from outside: the clearance below keeps it out of buildings.
-      if (p) { focusPoint.set(p.x, p.y + 4, p.z); controls.flyTo({ target: focusPoint, dist: coarse ? 150 : 130, phi: 0.95 }); }
+      // A boat from lower and closer, along the river: its lights, the banks and the people on them, not only dark water.
+      if (p) { const boat = p.y < 2 && Math.abs(p.z - RIVER.z) < RIVER.half; focusPoint.set(p.x, p.y + 4, p.z); controls.flyTo({ target: focusPoint, dist: boat ? (coarse ? 88 : 80) : coarse ? 150 : 130, phi: boat ? 1.24 : 0.95 }); }
+    } else if (director && !offline && !showcasePose && controls.userActive <= 0) {
+      if (quietFrom === null) quietFrom = now;
+      const at = ((now - quietFrom) / 1000) % (HOME_S + STREET_S); const street = at >= HOME_S;
+      if (street && !onStreet) streetN++;
+      if (street) { const [sx, sz] = STREETS[streetN % STREETS.length]; focusPoint.set(sx + (at - HOME_S) * 1.1, 3.4, sz); controls.flyTo({ target: focusPoint, dist: coarse ? 34 : 42, theta: 1.32, phi: 1.4 }); }
+      else { if (onStreet) controls.flyTo({ target: home, dist: HV.dist, theta: HV.theta, phi: HV.phi }); controls.goalTheta = HV.theta + 0.025 * Math.sin(t * 0.03); }
+      onStreet = street; container.dataset.shot = street ? 'street' : 'home';
     } else if (controls.userActive <= 0) {
       // The slow flyover: a gentle sway across the river axis.
       // A slow sway that keeps the sightline along the river (no building enters it).
@@ -1029,9 +1043,9 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
         if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
         for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); m4.premultiply(o.matrixWorld); bb.copy(o.geometry.boundingBox).applyMatrix4(m4); boxes.push({ name: o.name, min: bb.min.toArray(), max: bb.max.toArray() }); }
       });
-      const samples = []; let tt = (performance.now() - t0) / 1000;
-      for (let k = 0; k < Math.round(seconds / 0.1); k++) { tt += 0.1; actors.update(0.1, tt, camera, { storm: 0 }); for (const f of actors.flyers()) samples.push(f); }
-      return { boxes, samples };
+      const samples = []; const clashes = []; let tt = (performance.now() - t0) / 1000;
+      for (let k = 0; k < Math.round(seconds / 0.1); k++) { tt += 0.1; actors.update(0.1, tt, camera, { storm: 0 }); life.stepTraffic(0.1, actors.riverBoats()); for (const f of actors.flyers()) samples.push(f); if (clashes.length < 40) clashes.push(...actors.clashes(life.boats())); }
+      return { boxes, samples, clashes };
     },
     runActors(seconds) { let tt = (performance.now() - t0) / 1000; for (let k = 0; k < Math.min(1200, Math.round(seconds / 0.1)); k++) { tt += 0.1; actors.update(0.1, tt, camera, { storm: 0 }); } },
     sealAt: () => actors.sealAt(),

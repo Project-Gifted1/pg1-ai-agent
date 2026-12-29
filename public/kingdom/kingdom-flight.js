@@ -73,6 +73,36 @@ export function insideBox(boxes, x, y, z, pad = 0) {
   return null;
 }
 
+// --- drones keep out of each other's way ------------------------------------------------
+// A drone's reach in its own scale: its half diagonal, and how far it reaches
+// above and below (leaning included); a slung crate hangs lower (a.sling).
+export const DRONE_REACH = Object.freeze({ r: 1.55, up: 0.8, down: 0.9, bob: 1.3 });
+const over = (hi, lo) => (hi.sling ? 2.3 : DRONE_REACH.down) * hi.scale + DRONE_REACH.up * lo.scale + DRONE_REACH.bob;
+export function tooClose(a, b, pad = 0) {
+  const R = (a.scale + b.scale) * DRONE_REACH.r + pad; const dx = a.x - b.x; if (Math.abs(dx) >= R) return false; const dz = a.z - b.z; if (Math.abs(dz) >= R || dx * dx + dz * dz >= R * R) return false;
+  const hi = a.y >= b.y ? a : b; return hi.y - (hi === a ? b : a).y < over(hi, hi === a ? b : a) - 1e-6;
+}
+// One step for every flyer, in order of right of way: a later one climbs over
+// an earlier one, early when they are closing (eased), and at once if they
+// would touch. Only ever upwards, so no roof is met on the way.
+export function keepApart(list, dt) {
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i]; const vx = a.ax === undefined ? 0 : (a.x - a.ax) / Math.max(dt, 1e-3); const vz = a.az === undefined ? 0 : (a.z - a.az) / Math.max(dt, 1e-3);
+    a.svx = Math.hypot(vx, vz) > 160 ? 0 : vx; a.svz = Math.hypot(vx, vz) > 160 ? 0 : vz; a.ax = a.x; a.az = a.z;
+    let ease = a.y;
+    for (let j = 0; j < i; j++) {
+      const b = list[j]; const R = (a.scale + b.scale) * DRONE_REACH.r; const dx = a.x - b.x; const dz = a.z - b.z;
+      if (Math.abs(dx) > R + 120 || Math.abs(dz) > R + 120) continue;
+      const need = over(a, b); if (a.y >= b.y + need || a.y < b.y - over(b, a)) continue;
+      // Their closest point in the next 1.6 s.
+      const wx = a.svx - (b.svx || 0); const wz = a.svz - (b.svz || 0); const w2 = wx * wx + wz * wz; const s = w2 > 0.01 ? Math.max(0, Math.min(1.6, -(dx * wx + dz * wz) / w2)) : 0;
+      if (Math.hypot(dx + wx * s, dz + wz * s) < R + 1) ease = Math.max(ease, b.y + need);
+    }
+    if (ease > a.y) a.y = Math.min(ease, a.y + CLIMB_RATE * dt);
+    for (let n = 0; n < i; n++) { let up = false; for (let j = 0; j < i; j++) if (tooClose(a, list[j])) { a.y = list[j].y + over(a, list[j]); up = true; } if (!up) break; }
+  }
+}
+
 // --- airliners (the reel's: one straight, steady line each) ---------------------------
 // An airliner flies one straight line at a constant speed and a steady
 // height: no loop in view, no re-aiming, no stutter, no height change, no
