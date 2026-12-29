@@ -7151,7 +7151,7 @@
     const WAKE_EVERY_MS = 240000; let wokeAt = 0;
     function wakeServer() {
       if (!sessionUser || document.hidden || navigator.onLine === false || Date.now() - wokeAt < WAKE_EVERY_MS) return;
-      wokeAt = Date.now(); fetch('/api/chat', { method: 'OPTIONS', cache: 'no-store' }).catch(() => { wokeAt = 0; });
+      wokeAt = Date.now(); fetch('/api/chat', { method: 'OPTIONS', cache: 'no-store' }).then((r) => r.text()).catch(() => { wokeAt = 0; });
     }
     document.addEventListener('visibilitychange', wakeServer);
     document.addEventListener('focusin', (e) => { if (e.target && e.target.id === 'prompt-input') wakeServer(); });

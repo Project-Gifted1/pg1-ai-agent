@@ -16,3 +16,9 @@ test('the strip says what happened in plain words', () => {
   assert.doesNotMatch(miniLine(e({})), /_|check/);
 });
 test('the wake-up is one empty request, for the signed-in operator, at most every four minutes', () => { const f = page.slice(page.indexOf('function wakeServer()'), page.indexOf('function wakeServer()') + 420); assert.match(f, /!sessionUser \|\| document\.hidden/); assert.match(f, /WAKE_EVERY_MS\) return/); assert.match(f, /method: 'OPTIONS'/); assert.doesNotMatch(f, /body|pass/); assert.match(page, /WAKE_EVERY_MS = 240000/); });
+test('the globe has the real continents, and day where it is day', async () => {
+  const { LAND } = await import('../public/kingdom/kingdom-land.js'); const { subsolar } = await import('../public/kingdom/kingdom-globe.js');
+  assert.ok(LAND.length / 2 > 3000 && LAND.length / 2 < 4000); const near = (la, lo, d = 2.5) => { for (let i = 0; i < LAND.length; i += 2) if (Math.hypot(LAND[i] - la, (LAND[i + 1] - lo) * Math.cos(la * Math.PI / 180)) < d) return true; return false; };
+  for (const [la, lo] of [[53.3, -7.5], [51, 10], [40, -100], [56, -106], [-10, -52], [47, 2], [9, 8], [-25, 134]]) assert.ok(near(la, lo), `land at ${la}, ${lo}`); for (const [la, lo] of [[40, -40], [0, -150], [-30, 80], [30, -60]]) assert.ok(!near(la, lo), `sea at ${la}, ${lo}`);
+  const noon = subsolar(Date.UTC(2026, 11, 21, 12)); assert.ok(Math.abs(noon[0] + 23.4) < 0.6 && Math.abs(noon[1]) < 3, String(noon)); assert.ok(Math.abs(subsolar(Date.UTC(2026, 5, 21, 0))[0] - 23.4) < 0.6 && Math.abs(subsolar(Date.UTC(2026, 5, 21, 0))[1]) > 175);
+});

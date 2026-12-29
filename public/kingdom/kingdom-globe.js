@@ -1,5 +1,5 @@
 // PG1 City: the globe. A small canvas globe (orthographic, drawn in code:
-// a graticule and the country points PG1 knows, no map download) with arcs
+// a graticule and the land as points of light, no map download) with arcs
 // from the countries hostile traffic really came from, converging on PG1
 // in Dublin. Flags only here, on arcs and in the HUD, never on a model.
 //
@@ -10,6 +10,7 @@
 // dive into the city) and the picture-in-picture mini-globe in the city.
 
 import { CENTRES, DUBLIN, flagOf } from './kingdom-data.js';
+import { LAND } from './kingdom-land.js';
 
 const RAD = Math.PI / 180;
 
@@ -53,26 +54,42 @@ export function labelLayout(shown, { flagPx, codePx = 0, w, h }) {
   return out;
 }
 
+// Where the sun is overhead now: [lat, lon]. The lit half of the globe is the real one.
+export function subsolar(ms) {
+  const d = new Date(ms); const day = (ms - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400000; const b = 2 * Math.PI * (day - 81) / 365;
+  const eot = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b); let lon = -15 * (d.getUTCHours() + d.getUTCMinutes() / 60 + eot / 60 - 12); if (lon > 180) lon -= 360; if (lon < -180) lon += 360;
+  return [23.44 * Math.sin(b), lon];
+}
+
 export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true } = {}) {
   const g = canvas.getContext('2d');
   return {
     flagPx,
-    draw({ origins = [], arcs = [], lon = DUBLIN.lon, lat = 38, t = 0, dpr = Math.min(2, globalThis.devicePixelRatio || 1) } = {}) {
+    draw({ origins = [], arcs = [], lon = DUBLIN.lon, lat = 38, t = 0, at = Date.now(), dpr = Math.min(2, globalThis.devicePixelRatio || 1) } = {}) {
       if (!g) return;
       const w = canvas.width; const h = canvas.height;
       const R = Math.min(w, h) * 0.44; const cx = w / 2; const cy = h / 2;
       g.clearRect(0, 0, w, h);
-      const sea = g.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R);
-      sea.addColorStop(0, '#1d3a5c'); sea.addColorStop(1, '#0a1626');
+      // The air round it, then the sea.
+      const air = g.createRadialGradient(cx, cy, R * 0.97, cx, cy, R * 1.12);
+      air.addColorStop(0, 'rgba(88,170,255,0.42)'); air.addColorStop(0.35, 'rgba(70,140,255,0.16)'); air.addColorStop(1, 'rgba(70,140,255,0)');
+      g.fillStyle = air; g.beginPath(); g.arc(cx, cy, R * 1.12, 0, Math.PI * 2); g.fill();
+      const sea = g.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.05, cx, cy, R);
+      sea.addColorStop(0, '#1c3f68'); sea.addColorStop(0.6, '#0d2140'); sea.addColorStop(1, '#050c1a');
       g.fillStyle = sea; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
       g.strokeStyle = 'rgba(111,216,255,0.35)'; g.lineWidth = Math.max(1, dpr * 0.8); g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
       // Graticule.
       g.strokeStyle = 'rgba(159,230,255,0.12)';
       for (let la = -60; la <= 60; la += 30) { g.beginPath(); let first = true; for (let lo = -180; lo <= 180; lo += 6) { const [x, y, v] = project(la, lo, lat, lon); if (!v) { first = true; continue; } if (first) g.moveTo(cx + x * R, cy + y * R); else g.lineTo(cx + x * R, cy + y * R); first = false; } g.stroke(); }
       for (let lo = -180; lo < 180; lo += 30) { g.beginPath(); let first = true; for (let la = -85; la <= 85; la += 5) { const [x, y, v] = project(la, lo, lat, lon); if (!v) { first = true; continue; } if (first) g.moveTo(cx + x * R, cy + y * R); else g.lineTo(cx + x * R, cy + y * R); first = false; } g.stroke(); }
-      // The countries PG1 knows, as faint points.
-      g.fillStyle = 'rgba(216,221,227,0.35)';
-      for (const [la, lo] of Object.values(CENTRES)) { const [x, y, v] = project(la, lo, lat, lon); if (v) { g.beginPath(); g.arc(cx + x * R, cy + y * R, 1.4 * dpr, 0, Math.PI * 2); g.fill(); } }
+      // The land: ice blue where it is day, city gold where it is night (now, for real).
+      const [sla, slo] = subsolar(at); const sp0 = Math.sin(lat * RAD); const cp0 = Math.cos(lat * RAD); const ss = Math.sin(sla * RAD); const cs = Math.cos(sla * RAD);
+      const small = R < 110 * dpr; const dot = Math.max(small ? 0.7 * dpr : 0.9 * dpr, R * 0.0066); const paths = [[], [], [], []];
+      for (let i = 0; i < LAND.length; i += small ? 6 : 2) {
+        const p = LAND[i] * RAD; const l = (LAND[i + 1] - lon) * RAD; const sp = Math.sin(p); const cp = Math.cos(p); const cl = Math.cos(l); const z = sp0 * sp + cp0 * cp * cl; if (z < 0.04) continue;
+        const day = ss * sp + cs * cp * Math.cos((LAND[i + 1] - slo) * RAD) > -0.05; paths[(day ? 0 : 2) + (z < 0.34 ? 1 : 0)].push(cx + cp * Math.sin(l) * R, cy - (cp0 * sp - sp0 * cp * cl) * R, dot * (0.45 + 0.55 * z));
+      }
+      ['rgba(150,214,255,0.85)', 'rgba(150,214,255,0.4)', 'rgba(255,196,92,0.88)', 'rgba(255,196,92,0.4)'].forEach((c, k) => { const q = paths[k]; if (!q.length) return; g.fillStyle = c; g.beginPath(); for (let i = 0; i < q.length; i += 3) { g.moveTo(q[i] + q[i + 2], q[i + 1]); g.arc(q[i], q[i + 1], q[i + 2], 0, Math.PI * 2); } g.fill(); });
       // PG1, in Dublin.
       const [dx, dy] = project(DUBLIN.lat, DUBLIN.lon, lat, lon);
       const pulse = 0.6 + 0.4 * Math.sin(t * 3);
@@ -92,6 +109,7 @@ export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true }
           if (first) g.moveTo(cx + x * R * lift, cy + y * R * lift); else g.lineTo(cx + x * R * lift, cy + y * R * lift);
           first = false;
         }
+        if (strength > 0.4) { g.save(); g.globalAlpha = 0.25; g.lineWidth *= 3.2; g.stroke(); g.restore(); }
         g.stroke();
         const [ox, oy, ov] = project(c[0], c[1], lat, lon);
         return ov ? [cx + ox * R, cy + oy * R] : null;
@@ -105,7 +123,7 @@ export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true }
         const placed = labelLayout(shown, { flagPx: flagPx * dpr, codePx: codes ? 11 * dpr : 0, w: canvas.width, h: canvas.height });
         for (const { cc, x, y, live } of placed) {
           g.font = `${Math.round(flagPx * dpr)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
-          g.fillText(flagOf(cc), x, y - flagPx * dpr * 0.6);
+          g.fillStyle = '#ffffff'; g.fillText(flagOf(cc), x, y - flagPx * dpr * 0.6);
           if (codes) {
             g.font = `600 ${Math.round(11 * dpr)}px Inter, system-ui, sans-serif`;
             g.fillStyle = live ? '#ffffff' : 'rgba(255,255,255,0.75)'; g.fillText(cc, x, y + 9 * dpr); g.fillStyle = 'rgba(216,221,227,0.35)';
