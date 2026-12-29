@@ -381,6 +381,7 @@ function streakTexture(THREE) {
 }
 
 import { footprint } from './kingdom-flight.js';
+import { PIER } from './kingdom-river.js';
 import { buildEmblem, buildHologram, brandCanvas } from './kingdom-emblem.js';
 import { billboardLines } from './kingdom-data.js';
 import { WINDOW_STYLE, STOREY, OCCUPANCY, CROWN, CROWN_PALETTE, HASH_GLSL, reelSetback, reelCrown, SETBACK, NIGHT_SKY } from './kingdom-look.js';
@@ -1325,7 +1326,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
     fill.geometry.computeVertexNormals();
     fill.position.set(RB_X, -0.4, RIVER.z + side * (deckLen / 2 + RB_RAMP / 2)); bridge2.add(fill);
   }
-  for (const zz of [RIVER.z - 18, RIVER.z + 18]) { const pier = named(new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3, 10, 12), mats.stone), 'bridge-west-pier'); pier.position.set(RB_X, 1, zz); bridge2.add(pier); }
+  for (const zz of [RIVER.z - 22, RIVER.z + 22]) { const pier = named(new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3, 10, 12), mats.stone), 'bridge-west-pier'); pier.position.set(RB_X, 1, zz); bridge2.add(pier); }
   for (const sx of [-8.6, 8.6]) {
     const l = named(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, deckLen), mats.warmLamp), 'bridge-west-lights'); l.position.set(RB_X + sx, RB_TOP - 1.1, RIVER.z); bridge2.add(l);
     const rail = named(new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.1, deckLen), mats.steel), 'bridge-west-rail'); rail.position.set(RB_X + sx, RB_TOP + 0.55, RIVER.z); bridge2.add(rail);
@@ -1371,10 +1372,11 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   barrierGate('south', { x: 0, y: -4, z: RIVER.z }, RIVER.half * 2, 13, Math.PI / 2);
 
   // --- the harbour pier, its cargo scanner and moored boats ---
-  const pierX = 205;
+  // The pier ends short of the city boats' lane (kingdom-river.js).
+  const pierX = PIER.x; const pierLen = PIER.end - (RIVER.z - RIVER.half - 2); const pierZ = PIER.end - pierLen / 2;
   const harbourGroup = named(new THREE.Group(), 'harbour-pier');
-  const pierDeck = named(new THREE.Mesh(new THREE.BoxGeometry(14, 1.4, 44), mats.stone), 'pier-deck'); pierDeck.position.set(pierX, -0.6, RIVER.z - RIVER.half + 20); harbourGroup.add(pierDeck);
-  const pierLights = named(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 44), mats.warmLamp), 'pier-lights'); pierLights.position.set(pierX + 7.2, 0.3, RIVER.z - RIVER.half + 20); harbourGroup.add(pierLights);
+  const pierDeck = named(new THREE.Mesh(new THREE.BoxGeometry(14, 1.4, pierLen), mats.stone), 'pier-deck'); pierDeck.position.set(pierX, -0.6, pierZ); harbourGroup.add(pierDeck);
+  const pierLights = named(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, pierLen), mats.warmLamp), 'pier-lights'); pierLights.position.set(pierX + 7.2, 0.3, pierZ); harbourGroup.add(pierLights);
   const crane = named(new THREE.Group(), 'cargo-scanner');
   const craneMast = named(new THREE.Mesh(new THREE.BoxGeometry(0.9, 20, 0.9), mats.steel), 'cargo-scanner-mast'); craneMast.position.y = 10; crane.add(craneMast);
   const jib = named(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 26), mats.steel), 'cargo-scanner-arm'); jib.position.set(0, 20, 8); crane.add(jib);

@@ -320,6 +320,55 @@
   }
 
   // ---------------------------------------------------------------------------
+  // PG1's own voice. A phone's speaker plays him straight into its own
+  // microphone, and echo cancellation leaves enough of it that the detector
+  // hears a clear voice: his. He used to stop himself with it. The gate knows
+  // how loud he is at each moment (outputLevel) and learns how much of that
+  // comes back in; only a voice clearly louder than his own echo, or one heard
+  // while he is silent, goes through. Before he is stopped he is turned down
+  // for a moment (see bargeIn): an echo drops with him, a person does not.
+  const ECHO = Object.freeze({ quiet: 0.004, windowMs: 450, learnMs: 700, over: 1.8, duck: 0.25, probeMs: 320, settleMs: 140, keep: 0.6, maxFalse: 3 });
+  function rmsOf(frame) { let sum = 0; for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i]; return Math.sqrt(sum / (frame.length || 1)); }
+  function createEchoGate(opts = {}) {
+    const o = Object.assign({}, ECHO, opts);
+    let out = []; let gain = 0; let heardMs = 0; let lastAt = null; let probe = null; let falseAlarms = 0;
+    const gate = {
+      // A new reply starts: what was learned about the room is kept.
+      begin() { out = []; heardMs = 0; lastAt = null; probe = null; falseAlarms = 0; },
+      // level: how loud PG1 is now (0 to 1), or null when it cannot be known.
+      filter({ prob, mic, level, now }) {
+        if (level === null || level === undefined) return falseAlarms >= o.maxFalse ? 0 : prob;
+        out.push([now, level]); while (out.length && now - out[0][0] > o.windowMs) out.shift();
+        const loud = out.reduce((m, x) => Math.max(m, x[1]), 0);
+        const dt = lastAt === null ? 0 : Math.min(100, now - lastAt); lastAt = now;
+        if (loud < o.quiet) return prob;             // he is silent: any voice is the operator's
+        if (falseAlarms >= o.maxFalse) return 0;     // this room fools it: tap to stop him instead
+        const ratio = mic / loud; heardMs += dt;
+        if (heardMs < o.learnMs) { gain = Math.max(gain, ratio); return 0; }
+        if (ratio > gain * o.over) return prob;
+        gain += (ratio - gain) * (ratio > gain ? 0.2 : 0.01);
+        return 0;
+      },
+      // The test before an interruption: he is turned down, and what is still
+      // as loud as before is a person. verdict() is null until it is known.
+      startProbe(now, before) { probe = { at: now, before, sum: 0, n: 0 }; },
+      get probing() { return !!probe; },
+      verdict({ mic, prob, now }) {
+        if (!probe) return null;
+        if (now - probe.at >= o.settleMs) { probe.sum += prob >= 0.35 ? mic : 0; probe.n++; }
+        if (now - probe.at < o.probeMs) return null;
+        const person = probe.n > 0 && probe.sum / probe.n >= probe.before * o.keep; const before = probe.before; probe = null;
+        if (!person) { falseAlarms++; const loud = out.reduce((m, x) => Math.max(m, x[1]), 0); if (loud >= o.quiet) gain = Math.max(gain, before / loud); }
+        return person ? 'person' : 'echo';
+      },
+      cancel() { probe = null; },
+      get falseAlarms() { return falseAlarms; },
+      get gain() { return gain; }
+    };
+    return gate;
+  }
+
+  // ---------------------------------------------------------------------------
   // Transcript hygiene.
 
   // "Hey PG1" comes back from the recogniser as "April", "a PG one", "PG
@@ -640,6 +689,8 @@
   //   loadVad()                  -> Promise<vad>
   //   createRecognition()        -> SpeechRecognition-like object or null
   //   isPlaying()                PG1's voice is coming out of the speaker
+  //   outputLevel()              how loud PG1 is right now, 0 to 1 (optional; null: unknown)
+  //   duck(on)                   turn PG1 down for a moment, or back up (optional)
   //   isBusy()                   a reply is still being fetched
   //   stopPlayback()             silence PG1 now
   //   abortRequests()            abort the reply being fetched
@@ -693,6 +744,8 @@
     let tickTimer = null;
     let turnTimer = null;           // exclusive mode: end of turn by result timing
     let watchingPlayback = false;   // exclusive mode: mic open for barge-in
+    const echo = deps.outputLevel ? createEchoGate(o.echo) : null; // PG1's own voice in the mic
+    let micLevel = 0; let gateOpen = false;
     let countdownMs = 0;            // what the page was last told about the send countdown
     let sessionNo = 0;              // recogniser sessions started in this conversation
     let languageOverride = null;    // configure({ language }) over deps.language
@@ -1118,7 +1171,13 @@
       scheduleRecognitionRestart(50);
     }
 
+    // Someone seems to be talking over PG1. Where he can be turned down, he is,
+    // for a third of a second, to tell a person from his own echo.
     function bargeIn() {
+      if (echo && deps.duck) { deps.duck(true); echo.startProbe(now(), micLevel); emitDiag('listening_over'); return; }
+      stopForOperator();
+    }
+    function stopForOperator() {
       if (deps.stopPlayback) deps.stopPlayback();
       if (deps.abortRequests) deps.abortRequests();
       emitDiag('barge_in');
@@ -1140,10 +1199,23 @@
         return;
       }
       if (!on) return;
-      vadLevel = prob;
       const t = now();
-      if (t - lastDiagAt >= 250) { lastDiagAt = t; emitDiag(); }
       const playing = !!(deps.isPlaying && deps.isPlaying());
+      if (echo && playing) {
+        if (!wasPlaying || !gateOpen) { echo.begin(); gateOpen = true; }
+        const mic1 = rmsOf(frame);
+        if (echo.probing) {
+          const v = echo.verdict({ mic: mic1, prob, now: t });
+          if (v === null) return;
+          if (deps.duck) deps.duck(false);
+          if (v === 'person') { stopForOperator(); return; }
+          emitDiag('echo'); tracker.endTurn(); return;
+        }
+        micLevel += (mic1 - micLevel) * 0.35;
+        prob = echo.filter({ prob, mic: mic1, level: deps.outputLevel(), now: t });
+      } else if (gateOpen) { gateOpen = false; if (echo && echo.probing) { echo.cancel(); if (deps.duck) deps.duck(false); } }
+      vadLevel = prob;
+      if (t - lastDiagAt >= 250) { lastDiagAt = t; emitDiag(); }
       if (!exclusive() && wasPlaying && !playing && !tracker.inTurn) {
         // PG1 just finished talking without being interrupted: forget
         // anything the recogniser picked up from the speaker.
@@ -1216,6 +1288,8 @@
     function leavePlaybackWatch() {
       watchingPlayback = false;
       wasPlaying = false;
+      if (echo && echo.probing) { echo.cancel(); if (deps.duck) deps.duck(false); }
+      gateOpen = false;
       closeMic();
       tracker.endTurn();
       restartRecognitionClean();
@@ -1367,10 +1441,10 @@
   // Opens the microphone with echo cancellation, noise suppression and
   // automatic gain, and streams 16 kHz frames through an AudioWorklet
   // (ScriptProcessor where worklets are missing). Nothing is recorded.
-  async function openMicrophone({ workletUrl = '/voice/vad-worklet.js', frameSamples = DEFAULTS.frameSamples } = {}) {
+  async function openMicrophone({ workletUrl = '/voice/vad-worklet.js', frameSamples = DEFAULTS.frameSamples, autoGain = true } = {}) {
     const nav = root.navigator;
     if (!nav || !nav.mediaDevices || !nav.mediaDevices.getUserMedia) throw new Error('Microphone is not available.');
-    const stream = await nav.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const stream = await nav.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: autoGain, channelCount: 1 } });
     const Ctor = root.AudioContext || root.webkitAudioContext;
     if (!Ctor) { stream.getTracks().forEach((t) => t.stop()); throw new Error('Web Audio is not available.'); }
     const ctx = new Ctor();
@@ -1446,6 +1520,7 @@
     createSileroVad,
     loadVad,
     createTurnTracker,
+    createEchoGate,
     normaliseWakeWord,
     echoSimilarity,
     isEchoOfSpoken,

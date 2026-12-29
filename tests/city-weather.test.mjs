@@ -130,7 +130,7 @@ test('the weather never changes a count or a caption, and the threat level never
   const scene = read('public/kingdom/kingdom-scene.js');
   assert.match(scene, /storm \+= \(look\.dark - storm\)/);
   assert.doesNotMatch(scene, /storm \+= \(\(threat ===/);
-  assert.match(scene, /actors\.update\(dt, t, camera, \{ storm: alarm \}\)/);
+  assert.match(scene, /actors\.update\(dt, t, camera, \{ storm: alarm, air: [^}]+\}\)/);
   // No weather word in any caption or ticker line, and no attacker drawn as weather.
   const data = read('public/kingdom/kingdom-data.js');
   for (const fn of ['eventLine', 'captionLine', 'tickerLine', 'defenceLine', 'enemyLine']) {

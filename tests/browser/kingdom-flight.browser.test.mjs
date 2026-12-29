@@ -42,13 +42,20 @@ async function audit(t, tier) {
   await page.locator('#kingdom-mini').click();
   await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.renderer === 'webgl' && !!window.kingdomUi.scene() && Number(document.getElementById('kingdom-view').dataset.frames || 0) > 2, null, { timeout: 300000 });
   await page.evaluate(() => window.kingdomUi.scene().pause(true));
-  const { boxes, samples } = await page.evaluate(() => window.kingdomUi.scene().flightAudit(130, { sentinels: 64 }));
-  return { boxes, samples, errors };
+  const { boxes, samples, clashes } = await page.evaluate(() => {
+    // A crowded river and sky: probes, a flood, trap workspaces, partners, cargo and flagged boats, all at once.
+    const s = window.kingdomUi.scene(); let n = 0; const ev = (o, delta) => s.ingest([{ event: { id: `audit-${n++}`, role: 'enemy', gadget: 'truth_lens', verdict: 'suspicious', severity: 'low', country: 'DE', check: 'check_agent_message', at: new Date().toISOString(), reasons: [], ts: Date.now(), ...o }, delta }]);
+    for (const country of ['DE', 'US', 'BR', 'JP']) { ev({ country }, 3); ev({ country, gadget: 'supply_inspector' }, 2); ev({ country, gadget: 'phishing_net' }, 5); ev({ country, gadget: 'rate_shield' }, 12); ev({ country, gadget: 'repo_scanner' }, 4); }
+    ev({ role: 'ally', verdict: 'JOB_PAID', gadget: 'toll_bridge' }, 1); ev({ role: 'ally', verdict: 'JOB_PAID', gadget: 'toll_bridge' }, 1); ev({ role: 'ally', verdict: 'PARTNER_CALL' }, 3); ev({ role: 'ally', verdict: 'KEY_ISSUED' }, 1);
+    return s.flightAudit(130, { sentinels: 64 });
+  });
+  return { boxes, samples, clashes, errors };
 }
 
 for (const tier of ['balanced', 'phone']) {
   test(`no drone flies through a building (${tier} tier): every flight path sampled against the drawn buildings`, { skip, timeout: 900000 }, async (t) => {
-    const { boxes, samples, errors } = await audit(t, tier);
+    const { boxes, samples, clashes, errors } = await audit(t, tier);
+    assert.deepEqual(clashes, [], 'nothing goes through anything: boats, drones, rovers');
     assert.ok(boxes.length > 300, `${boxes.length} building boxes`);
     assert.ok(samples.length > 64 * 1000, `${samples.length} samples`);
     const bad = [];

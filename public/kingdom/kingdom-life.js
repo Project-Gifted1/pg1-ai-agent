@@ -43,8 +43,8 @@ export { GRID };
 export const PHONE_WALKERS = 36;
 export const PHONE_WALKER_RANGE = 60;
 // The share of the city's people out of doors by the hour (Dublin): few in
-// the small hours, a morning and an evening peak, busy at lunch.
-const OUT = [[0, 0.4], [3, 0.08], [5.5, 0.15], [8, 0.95], [10, 0.7], [13, 1], [15, 0.8], [17.5, 1], [20, 0.9], [23, 0.6], [24, 0.4]];
+// the small hours (but never empty: a city at night has people in it), a morning and an evening peak, busy at lunch.
+const OUT = [[0, 0.55], [3, 0.45], [5.5, 0.45], [8, 0.95], [10, 0.7], [13, 1], [15, 0.8], [17.5, 1], [20, 0.9], [23, 0.6], [24, 0.55]];
 export function peopleOut(hour) {
   const h = ((Number(hour) || 0) % 24 + 24) % 24;
   for (let i = 1; i < OUT.length; i++) if (h <= OUT[i][0]) { const [a, x] = OUT[i - 1]; const [b, y] = OUT[i]; return x + (y - x) * (h - a) / (b - a); }
@@ -425,6 +425,8 @@ export function createLife(THREE, scene, world, settings) {
   const roofs = (world.roofSpots || []).filter((s) => Math.hypot(s.x, s.z) < 600).slice(0, phone ? 12 : 40);
   const pigeons = []; for (const s of roofs) for (let j = 0; j < 3; j++) pigeons.push({ x: s.x + (r() - 0.5) * s.w * 0.8, y: s.y + 0.2, z: s.z + s.w * 0.4 * (r() < 0.5 ? -1 : 1), ph: r() * 20 });
   const pigeonGeo = new THREE.SphereGeometry(0.22, 6, 4); pigeonGeo.scale(1, 0.8, 1.5);
+  // On a phone's small screen people are drawn a third larger, as the drones are.
+  const FIG = phone ? 1.35 : 1; const BANK_WIN = phone ? 42 : 150;
   const pigeonMesh = dyn(named(new THREE.InstancedMesh(pigeonGeo, std(LIFE_COLOURS.pigeon), Math.max(1, pigeons.length)), 'rooftop-pigeons'));
   root.add(pigeonMesh);
 
@@ -440,8 +442,8 @@ export function createLife(THREE, scene, world, settings) {
     // A phone draws fewer people, so more of them are on the streets being looked at.
     const kind = phone ? Math.min(0.99, r() * 1.9) : r();
     if (kind < 0.3) people.push({ ring: PLAZA_R - 2 - r() * 10, a: r() * Math.PI * 2, speed: (0.02 + r() * 0.02) * (r() < 0.5 ? 1 : -1) });
-    else if (kind < 0.45) people.push({ bank: r() < 0.5 ? -1 : 1, pos: (r() - 0.5) * 1400, speed: (0.9 + r() * 0.6) * (r() < 0.5 ? 1 : -1) });
-    else if (kind < 0.51) people.push({ bridge: true, pos: RIVER.z + (r() - 0.5) * 100, speed: (0.9 + r() * 0.5) * (r() < 0.5 ? 1 : -1), side: r() < 0.5 ? -9.2 : 9.2 });
+    else if (kind < (phone ? 0.52 : 0.45)) people.push({ bank: r() < 0.5 ? -1 : 1, pos: (r() - 0.5) * 1400, speed: (0.9 + r() * 0.6) * (r() < 0.5 ? 1 : -1) });
+    else if (kind < (phone ? 0.57 : 0.51)) people.push({ bridge: true, pos: RIVER.z + (r() - 0.5) * 100, speed: (0.9 + r() * 0.5) * (r() < 0.5 ? 1 : -1), side: r() < 0.5 ? -9.2 : 9.2 });
     else { const alongX = r() < 0.5; const lane = (Math.floor(r() * 11) - 5) * GRID + (alongX ? -40 : 0) + (r() < 0.5 ? -1 : 1) * (ROAD_W / 2 + 2); if (alongX && inRiver(lane)) { i--; continue; } people.push(citizen(r, alongX, phone)); }
     // A friend or a partner walks beside some of them.
     if (people[people.length - 1].street && r() < 0.28) { people.push({ beside: people.length - 1 }); i++; }
@@ -635,6 +637,10 @@ export function createLife(THREE, scene, world, settings) {
       for (const [lane, list] of lanes) list.slice(0, 3).forEach((b, k) => { b.x = x - lane.dir * (k * spread + 40); });
       return boats.filter((b) => Math.abs(b.x - x) < spread * 3).length;
     },
+    boats: () => boats.map((b) => ({ x: b.x, z: b.z, heading: b.heading, len: b.len, wid: b.wid })),
+    stepTraffic(dt, external) { traffic.step(dt, external); },
+    // Where the helicopter is (drones keep clear of it), or null.
+    air: () => { if (!heli) return null; const [x, z] = heliPath(heli.a); return { x, y: heli.alt, z, scale: 5.5 }; },
     counts: () => ({ walkersNear: walkers ? walkers.count : 0, shopUnits: shops ? shops.count : 0, vehicles: traffic.vehicles.length, people: people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length, boats: traffic.boats.length, planes: planes.length, birds: nBirds, gulls: nGulls, cyclists: nBikes, trams: traffic.trams.length, overlaps: traffic.overlaps().length }),
     update(dt, t, { dark = 0, dusk = 0, light = 1, hour = 19.5, wet = 0, rain = 0, wind = 0, external = [], cam = null, look = null } = {}) {
       traffic.step(Math.min(dt, 0.1), { external });
@@ -701,7 +707,7 @@ export function createLife(THREE, scene, world, settings) {
         boats.forEach((b, i) => { const s = Math.sin(b.heading); const c = Math.cos(b.heading); const side = b.wid * 0.52; set(boatLights, i * 3, b.x + s * b.len * 0.1, 1.6, b.z + c * b.len * 0.1); set(boatLights, i * 3 + 1, b.x + c * side, -0.6, b.z - s * side); set(boatLights, i * 3 + 2, b.x - c * side, -0.6, b.z + s * side); });
         boatLights.instanceMatrix.needsUpdate = true; boatLights.visible = dark > 0.25;
       }
-      for (let j = 0; j < 4; j++) set(moored, j, pierX + (j % 2 ? 11 : -11), -2.9 + Math.sin(t * 0.9 + j) * 0.12, RIVER.z - RIVER.half + 10 + Math.floor(j / 2) * 18, 0, 1, 1, 1, Math.sin(t * 0.7 + j * 2) * 0.03, Math.sin(t * 0.8 + j) * 0.05);
+      for (let j = 0; j < 4; j++) set(moored, j, pierX + (j % 2 ? 11 : -11), -2.9 + Math.sin(t * 0.9 + j) * 0.12, RIVER.z - RIVER.half + 7.5 + Math.floor(j / 2) * 14, 0, 1, 1, 1, Math.sin(t * 0.7 + j * 2) * 0.03, Math.sin(t * 0.8 + j) * 0.05);
       moored.instanceMatrix.needsUpdate = true;
       // Airliners along their flight lines (looping), and the helicopter along the river.
       const nightLights = dark > 0.35; fleet.uTime.value = t % 3600; fleet.uLit.value = 0.25 + 0.75 * dark;
@@ -753,19 +759,19 @@ heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliP
         if (walkers && stride >= 0 && cam && ni < walkCap * density && (x - cam.x) ** 2 + (z - cam.z) ** 2 < R2) {
           // Near: a detailed walker in place of the light figure.
           const lk = walkerLook(seed); const hgt = lk.height;
-          set(walkers, ni, x, y + bob * 0.6, z, ry, lk.build, hgt, lk.build);
+          set(walkers, ni, x, y + bob * 0.6, z, ry, lk.build * FIG, hgt * FIG, lk.build * FIG);
           walkAttr.walk.setXYZW(ni, ph, stride, umb ? 0 : lk.bag, lk.coat);
           walkAttr.legs.setXYZ(ni, ...lk.trousers); walkAttr.skin.setXYZ(ni, ...lk.skin); walkAttr.hair.setXYZ(ni, ...lk.hair);
           walkers.setColorAt(ni, walkCol.setHex(lk.top));
           ni++; hide(figures, fi);
-          if (umb) set(umbrellas, fi, x, y + (hgt - 1) * 1.75, z, ry); else hide(umbrellas, fi);
+          if (umb) set(umbrellas, fi, x, y + (hgt * FIG - 1) * 1.75, z, ry); else hide(umbrellas, fi);
         } else {
-          set(figures, fi, x, y + bob, z, ry, 1, 1, 1, 0, Math.sin(ph) * 0.035 * Math.max(0, stride));
-          if (umb) set(umbrellas, fi, x, y, z, ry); else hide(umbrellas, fi);
+          set(figures, fi, x, y + bob, z, ry, FIG, FIG, FIG, 0, Math.sin(ph) * 0.035 * Math.max(0, stride));
+          if (umb) set(umbrellas, fi, x, y + (FIG - 1) * 1.75, z, ry); else hide(umbrellas, fi);
         }
         fi++;
       };
-      streetLamp.value = 0.42 * dark;
+      streetLamp.value = (phone ? 0.95 : 0.6) * dark;
       // Round the place looked at, not the camera: from a drone's height the
       // camera is over other streets, and the ones on screen stood empty.
       const here = look || cam; const out = peopleOut(hour); const cx = here ? here.x : 0; const cz = here ? here.z : 0;
@@ -780,7 +786,7 @@ heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliP
         }
         if (((i * 2654435761) >>> 0) / 4294967296 > out) { hide(figures, fi); hide(umbrellas, fi); fi++; return; }
         if (p.ring) { p.a += p.speed * dt; if (p.arc) { if (p.a > p.arc[1]) p.a = p.arc[0]; else if (p.a < p.arc[0]) p.a = p.arc[1]; } x = Math.cos(p.a) * p.ring; z = Math.sin(p.a) * p.ring; ry = -p.a + (p.speed < 0 ? Math.PI : 0); }
-        else if (p.bank) { p.pos += p.speed * dt; if (p.pos > 700) p.pos -= 1400; if (p.pos < -700) p.pos += 1400; x = p.pos; z = RIVER.z + p.bank * (RIVER.half + 2); ry = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2; }
+        else if (p.bank) { p.pos += p.speed * dt; { const bw = BANK_WIN * 2; let u = p.pos - cx + BANK_WIN; u = ((u % bw) + bw) % bw; x = cx - BANK_WIN + u; } if (Math.abs(x) > 1700) { hide(figures, fi); hide(umbrellas, fi); fi++; return; } z = RIVER.z + p.bank * (RIVER.half + 2); ry = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2; }
         else if (p.bridge) { p.pos += p.speed * dt; if (p.pos > RIVER.z + 55) p.pos = RIVER.z - 55; if (p.pos < RIVER.z - 55) p.pos = RIVER.z + 55; x = p.side; z = p.pos; y = 10.05; ry = p.speed > 0 ? 0 : Math.PI; }
         else { p.pos += p.speed * dt; if (p.pos > 800) p.pos -= 1600; if (p.pos < -800) p.pos += 1600; if (p.alongX) { x = p.pos; z = p.lane; ry = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2; } else { x = p.lane; z = inRiver(p.pos) ? RIVER.z + RIVER.half + 3 : p.pos; ry = p.speed > 0 ? 0 : Math.PI; } }
         put(x, y + Math.abs(Math.sin(t * 6 + i)) * 0.05, z, ry, i);

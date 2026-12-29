@@ -8,7 +8,8 @@
 //   thinking          tilts and looks away, now and then
 //   speaking          small nods
 //   alert             faces you
-//   quiet             looks round the room now and then, and blinks (after two
+//   quiet             looks round the room every few seconds, his shoulders
+//                     going with him, and blinks (after five
 //                     minutes with nobody there he just blinks)
 //   an answer lands   one nod
 // It reads the page only: no requests besides the pictures, nothing stored.
@@ -64,6 +65,13 @@
     g.globalCompositeOperation = 'lighter'; cell(eyes, near, .5, 1); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     body.classList.add('is-moving');
   }
+  // His shoulders go a little with his head: a small turn and shift of the whole
+  // figure, never past its circle. Written only when it changes.
+  function lean(el) {
+    const b = el.querySelector('.pa-body'); if (!b) return; const small = el.classList.contains('is-mini') ? .5 : 1;
+    const t = `translate(${((S.yaw - REST.yaw) * .055 * small).toFixed(2)}%, ${(S.pitch * .06 * small).toFixed(2)}%) rotate(${((S.yaw - REST.yaw) * .05 * small).toFixed(2)}deg)`;
+    if (b.dataset.lean !== t) { b.dataset.lean = t; b.style.setProperty('--lean', t); }
+  }
   function frameName(now) {
     if (S.mood === 'speaking') return Math.floor(now / 170) % 2 ? 'speaking2' : 'speaking';
     if (S.mood !== 'idle') return S.mood;
@@ -78,14 +86,14 @@
     const him = [...document.querySelectorAll('.pg1-avatar')].filter((el) => el.offsetParent); if (!him.length) { rest(500); return; }
     S.mood = getMood();
     if (S.mood !== lastMood) { if (lastMood === 'thinking' && S.mood !== 'alert') S.nodUntil = now + 620; lastMood = S.mood; }
-    if (S.mood === 'idle' && now > S.lookNext && now - S.usedAt < 120000) { S.lookYaw = [-18, 24, -8, 20][Math.floor(Math.random() * 4)]; S.lookPitch = Math.random() * 8 - 4; S.lookUntil = now + 1700 + Math.random() * 1200; S.lookNext = now + 11000 + Math.random() * 14000; }
+    if (S.mood === 'idle' && now > S.lookNext && now - S.usedAt < 300000) { const spots = [-24, -16, -8, 0, 20, 28].filter((y) => Math.abs(y - S.yaw) > 12); S.lookYaw = spots[Math.floor(Math.random() * spots.length)]; S.lookPitch = [-6, 0, 0, 6][Math.floor(Math.random() * 4)]; S.lookUntil = now + 1500 + Math.random() * 1700; S.lookNext = now + 3800 + Math.random() * 4200; }
     // He comes to rest on a rendered angle, so he is sharp whenever he is still.
     const to = intent(now, S); if (S.mood !== 'speaking' && S.mood !== 'working') to.yaw = Math.round(to.yaw / 4) * 4;
     [S.yaw, S.vy] = spring(S.yaw, S.vy, to.yaw, to.stiff, dt); [S.pitch, S.vp] = spring(S.pitch, S.vp, to.pitch, to.stiff, dt);
-    const f = frameName(now); him.forEach((el) => draw(el, f));
+    const f = frameName(now); him.forEach((el) => { draw(el, f); lean(el); });
     const still = S.mood !== 'speaking' && S.mood !== 'working' && now >= S.nodUntil && Math.abs(S.yaw - to.yaw) < .4 && Math.abs(S.pitch - to.pitch) < .4 && Math.abs(S.vy) < .8 && Math.abs(S.vp) < .8;
     if (still) { S.yaw = to.yaw; S.pitch = to.pitch; S.vy = 0; S.vp = 0; }
-    if (still) rest(S.mood === 'idle' ? clamp((f === 'blink' ? S.blinkAt + 151 : S.blinkAt) - now, 16, now - S.usedAt < 120000 ? 250 : 1000) : 250); else raf = requestAnimationFrame(step);
+    if (still) rest(S.mood === 'idle' ? clamp((f === 'blink' ? S.blinkAt + 151 : S.blinkAt) - now, 16, now - S.usedAt < 300000 ? 250 : 1000) : 250); else raf = requestAnimationFrame(step);
   }
   // Still: nothing is drawn until something happens or it is time to blink.
   function rest(ms) { clearTimeout(nap); nap = setTimeout(wake, ms); }
@@ -98,7 +106,7 @@
     wake();
   }
   function start({ mood }) {
-    if (started) return; started = true; getMood = mood; S.lookNext = performance.now() + 5000; used();
+    if (started) return; started = true; getMood = mood; S.lookNext = performance.now() + 1200; used();
     for (const ev of ['pointerdown', 'pointermove', 'keydown', 'scroll', 'visibilitychange']) document.addEventListener(ev, used, { passive: true, capture: true });
     ['head', 'idle', 'eyes-idle', 'eyes-blink', 'eyes-thinking'].forEach(load);
     document.addEventListener('input', (e) => { if (e.target && e.target.id === 'prompt-input') { S.typedAt = performance.now(); wake(); } }, { passive: true });

@@ -28,7 +28,8 @@
 // gadget actions taken on a real event passed to stage().
 
 import { at, CITY_R, RIVER, GATE_BEARINGS, PLAZA_R } from './kingdom-world.js';
-import { ringAltitude, keepClear } from './kingdom-flight.js';
+import { ringAltitude, keepClear, keepApart, tooClose, DRONE_REACH } from './kingdom-flight.js';
+import { IN_Z, spawnBoat, sailIn, sailOut, touching } from './kingdom-river.js';
 import { droneGeometry, boatGeometry, fleetMaterial, tilt } from './kingdom-vehicles.js';
 import { countryBearing, PG1_COLORS, defenceLine, reasonLabel } from './kingdom-data.js';
 
@@ -174,11 +175,16 @@ export function createActors(THREE, scene, world, settings) {
   const wakeMat = new THREE.MeshBasicMaterial({ map: wakeTex, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false });
   // A boat: pointed hull, wheelhouse with lit windows, mast and lamps in one
   // mesh, and its wake (not on Low).
-  const boatParts = (hull, cabin, light, [w, h, l] = [4.2, 1.8, 15]) => [
-    { geo: boatGeometry(THREE, { w, h, l, hull, cabin, light, cargo: l > 25 }), mat: fleetMaterial(THREE, FLEET, { roughness: 0.4, metalness: 0.15 }), offset: [0, h / 3, 0], swing: null },
-    ...(LEAN ? [] : [{ geo: wakeGeo, mat: wakeMat, offset: [0, 0.15, 0], swing: null, flat: true, wake: true }])
+  // A pool of the boat's own light on the water round it, brighter after dark.
+  const poolTex = (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,.8)'); gr.addColorStop(0.3, 'rgba(255,255,255,.36)'); gr.addColorStop(0.62, 'rgba(255,255,255,.09)'); gr.addColorStop(0.85, 'rgba(255,255,255,.012)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(cv); })();
+  const poolMats = [];
+  const poolPart = (light, w, l) => { const geo = new THREE.PlaneGeometry(w * 8.5, l * 2.7); geo.rotateX(-Math.PI / 2); const mat = new THREE.MeshBasicMaterial({ map: poolTex, color: light, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }); poolMats.push(mat); return { geo, mat, offset: [0, 0.46, 0], swing: null, flat: true }; };
+  const boatParts = (hull, cabin, light, [w, h, l] = [4.2, 1.8, 15], lit = true) => [
+    { geo: boatGeometry(THREE, { w, h, l, hull, cabin, light, cargo: l > 25, lit }), mat: fleetMaterial(THREE, FLEET, { roughness: 0.4, metalness: 0.15 }), offset: [0, h / 3, 0], swing: null },
+    ...(LEAN ? [] : [{ geo: wakeGeo, mat: wakeMat, offset: [0, 0.42, 0], swing: null, flat: true, wake: true }]),
+    ...(lit ? [poolPart(light, w, l)] : [])
   ];
-  const darkBoats = new Crowd(THREE, root, boatParts(0x14161a, 0x1c1f26, 0xff3d3d), 24, { float: 1 });
+  const darkBoats = new Crowd(THREE, root, boatParts(0x2b2f38, 0x343943, 0xff3d3d), 24, { float: 1 });
   const signalMat = new THREE.MeshBasicMaterial({ color: 0xff3d3d });
   const trailMat = new THREE.MeshBasicMaterial({ color: 0xff3d3d, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
   const trailGeo = new THREE.CylinderGeometry(0.15, 0.9, 16, 8, 1, true); trailGeo.rotateX(Math.PI / 2); trailGeo.translate(0, 0, -8.5);
@@ -205,7 +211,7 @@ export function createActors(THREE, scene, world, settings) {
   const sentinels = new Crowd(THREE, root, sentinelParts, SENTINEL_CAP, { fly: 1 });
   const commander = new Crowd(THREE, root, hullDecal && !LEAN && !LEAN_DRONES ? [...quadParts(THREE, PG1_COLORS.gold, PG1_BODY), hullDecal] : quadParts(THREE, PG1_COLORS.gold, PG1_BODY), 1, { fly: 1 });
   const repair = new Crowd(THREE, root, quadParts(THREE, PG1_COLORS.amber, PG1_BODY), 6, { fly: 1 });
-  const pilotParts = boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.cyan, [2.6, 1.2, 8]);
+  const pilotParts = boatParts(0xf5f7fa, 0x2a4a68, PG1_COLORS.cyan, [2.6, 1.2, 8], false);
   if (hullMat && !LEAN) { const g = new THREE.PlaneGeometry(1.1, 1.1); g.rotateY(Math.PI / 2); pilotParts.push({ geo: g, mat: hullMat, offset: [1.02, 1.55, -1.1], swing: null, flat: true }); }
   const pilots = new Crowd(THREE, root, pilotParts, 3, { float: 1 });
   const roverLight = new THREE.MeshBasicMaterial({ color: 0x6a6f75 });
@@ -235,10 +241,13 @@ export function createActors(THREE, scene, world, settings) {
   // --- ambient PG1 units ---
   const DOCK = { x: 0, y: world.deckY + 4, z: 14 };
   const cmd = commander.add({ x: DOCK.x, y: DOCK.y, z: DOCK.z, scale: S * 1.9, mode: 'docked', target: { ...DOCK } });
-  for (let k = 0; k < 3; k++) { const hp = world.harbour.point; pilots.add({ x: hp.x - 30 + k * 30, y: -3.4, z: hp.z + 10, home: { x: hp.x - 30 + k * 30, z: hp.z + 10 }, a0: k * 2.1 }); }
-  const bankZ = RIVER.z - RIVER.half - 7;
-  for (let k = 0; k < (phone ? 4 : 6); k++) rovers.add({ x: -240 + k * 90, y: 0, z: bankZ, dir: k % 2 ? 1 : -1, speed: 6, scale: 1 });
-  for (let k = 0; k < 6; k++) repair.add({ x: (k - 2.5) * 5, y: world.deckY - 6, z: -16, scale: S * 0.8, home: { x: (k - 2.5) * 5, y: world.deckY - 6, z: -16 }, target: null });
+  // Each pilot in a small loop of its own by the pier, clear of the lanes and of each other.
+  for (let k = 0; k < 3; k++) { const x = world.harbour.point.x - 43 - k * 28; pilots.add({ x, y: -3.4, z: 90, home: { x, z: 90 }, a0: k * 2.1 }); }
+  // The rovers' strip on the embankment, between the trees and the houses;
+  // each keeps to a stretch of its own, off the bridge's end.
+  const bankZ = RIVER.z - RIVER.half - 11; const ROVER_BEATS = [66, -66, 152, -152, 238, -238]; const ROVER_BEAT = 38;
+  for (let k = 0; k < (phone ? 4 : 6); k++) rovers.add({ x: ROVER_BEATS[k], x0: ROVER_BEATS[k], y: 0, z: bankZ, dir: k % 2 ? 1 : -1, speed: 6, scale: 1 });
+  for (let k = 0; k < 6; k++) { const a = (k + 0.5) * Math.PI / 3; const p = { x: Math.sin(a) * 34, y: world.deckY - 6, z: -Math.cos(a) * 34 }; repair.add({ ...p, scale: S * 0.8, home: p, target: null }); } // round the tower, not nose to tail
 
   // Sentinels: one per live check, in rings round the tower and over the skyline.
   function setSentinels(n) {
@@ -272,15 +281,13 @@ export function createActors(THREE, scene, world, settings) {
 
   // Allies.
   function spawnAllyBoat(event, crowd) {
-    const side = Math.sin(countryBearing(event.country || 'IE')) >= 0 ? 1 : -1;
-    const hp = world.harbour.point;
-    const sx = side > 0 ? 1400 : hp.x + 1100;
-    crowd.add({ x: sx, y: -3.4, z: RIVER.z + 12, heading: -Math.PI / 2, t: 0, path: [{ x: hp.x + 60, z: RIVER.z + 10 }, { x: hp.x + 8, z: hp.z }], leg: 0, speed: 26, eventId: event.id, scale: 1 });
+    const goalX = world.harbour.point.x + 8; const [len, wid] = crowd === cargoShips ? [30, 7] : [15, 4.2];
+    crowd.add({ ...spawnBoat(1, eventBoats(), { len, wid, goalX }), t: 0, path: [{ x: goalX, z: IN_Z }], leg: 0, speed: 26, eventId: event.id, scale: 1 });
   }
-  function spawnPartner(event) {
+  function spawnPartner(event, k = 0) {
     const b = countryBearing(event.country || 'IE');
-    const from = at(b, CITY_R - 10, 120);
-    partners.add({ x: from.x, y: from.y, z: from.z, from, to: { x: 0, y: 40, z: 60 }, t: 0, eventId: event.id, scale: S });
+    const from = at(b + k * 0.05, CITY_R - 10, 120); const to = { x: (k - 1) * S * 3.6, y: 40, z: 60 };
+    partners.add({ x: from.x, y: from.y, z: from.z, from, to, t: 0, eventId: event.id, scale: S });
   }
 
   // The gadget's answer to one event, when its attackers reach the checkpoint.
@@ -337,10 +344,12 @@ export function createActors(THREE, scene, world, settings) {
   }
 
   // Attackers for one real event (delta: how many it added since the last poll).
+  const EVENT_BOATS = [darkBoats, allyBoats, cargoShips];
+  const eventBoats = () => EVENT_BOATS.flatMap((c) => c.agents);
   function stage(event, delta, { perEventCap = settings.perEvent } = {}) {
     if (event.role === 'kingdom') return stageKingdom(event, delta);
     if (event.role === 'ally') {
-      if (event.verdict === 'PARTNER_CALL') { for (let k = 0; k < Math.min(3, delta); k++) spawnPartner(event); fire('allies', event); return; }
+      if (event.verdict === 'PARTNER_CALL') { for (let k = 0; k < Math.min(3, delta); k++) spawnPartner(event, k); fire('allies', event); return; }
       spawnAllyBoat(event, event.verdict === 'JOB_PAID' ? cargoShips : allyBoats);
       if (event.gadget === 'toll_bridge') { world.tollBarrier.material.emissive.setHex(PG1_COLORS.green); world.tollBarrier.material.emissiveIntensity = 1.8; world.tollBarrier.userData.until = performance.now() + 4000; }
       fire(event.gadget, event);
@@ -354,8 +363,8 @@ export function createActors(THREE, scene, world, settings) {
     let gate = 'river'; let start; let target;
     if (kind === 'boat') {
       const side = event.gadget === 'supply_inspector' ? 1 : (Math.sin(bearing) >= 0 ? 1 : -1);
-      start = { x: side * 1300, y: -3.4, z: RIVER.z + (Math.random() - 0.5) * 30 };
-      target = event.gadget === 'supply_inspector' ? { x: world.harbour.point.x + 20, y: -3.4, z: world.harbour.point.z + 6 } : { x: side * 55, y: -3.4, z: RIVER.z };
+      start = { x: side * 1300, y: -3.4, z: IN_Z, side };
+      target = event.gadget === 'supply_inspector' ? { x: world.harbour.point.x + 20, y: -3.4, z: IN_Z } : { x: side * 55, y: -3.4, z: IN_Z };
     } else if (kind === 'signal') {
       const p = at(bearing, 760, 160); start = p; target = { x: 34, y: 5, z: 0 }; gate = 'vault';
     } else {
@@ -368,8 +377,16 @@ export function createActors(THREE, scene, world, settings) {
     const group = groups.get(event.id) || { event, agents: [], gate, kind, phase: 'advance', t: 0, cx: target.x, cy: target.y, cz: target.z, start };
     group.event = event;
     for (let k = 0; k < n; k++) {
-      const jx = (k % 7 - 3) * (kind === 'boat' ? 22 : 6); const jy = Math.floor(k / 7) * 5;
-      const a = crowd.add({ x: start.x + (kind === 'boat' ? jx : jx * 0.6), y: start.y + (kind === 'boat' ? 0 : jy), z: start.z + (kind === 'boat' ? 0 : jx * 0.6), tx: target.x + (kind === 'boat' ? jx * 0.4 : jx * 0.5), ty: target.y + (kind === 'boat' ? 0 : jy * 0.5), tz: target.z + (kind === 'boat' ? 0 : jx * 0.5), speed: kind === 'boat' ? 30 : kind === 'signal' ? 70 : kind === 'workspace' ? 36 : 48, eventId: event.id, delay: k * 0.05, scale: kind === 'boat' ? 1 : kind === 'swarm' ? S * 0.6 : kind === 'signal' ? 2.4 : kind === 'workspace' ? S * 1.3 : S });
+      if (kind === 'boat') {
+        // In line astern, 21 m apart, from behind whatever is already on its way.
+        const b = crowd.add({ ...spawnBoat(start.side, eventBoats(), { len: 15, wid: 4.2, goalX: target.x + start.side * k * 21 }), tx: target.x + start.side * k * 21, ty: -3.4, tz: IN_Z, speed: 30, eventId: event.id, delay: 0, scale: 1 });
+        if (b) group.agents.push(b);
+        continue;
+      }
+      const sc = kind === 'swarm' ? S * 0.6 : kind === 'signal' ? 2.4 : kind === 'workspace' ? S * 1.3 : S; const wing = sc * DRONE_REACH.r * 2.3;
+      // Seven abreast, a wingspan apart, each row above the last.
+      const jx = (k % 7 - 3) * (kind === 'signal' ? 6 : wing); const jy = Math.floor(k / 7) * (kind === 'signal' ? 5 : sc * 1.8 + 1.4);
+      const a = crowd.add({ sling: kind === 'workspace', x: start.x + jx * 0.72, y: start.y + jy, z: start.z + jx * 0.72, sx: start.x + jx * 0.72, sy: start.y + jy, sz: start.z + jx * 0.72, tx: target.x + jx * 0.72, ty: target.y + jy, tz: target.z + jx * 0.72, speed: kind === 'signal' ? 70 : kind === 'workspace' ? 36 : 48, eventId: event.id, delay: k * 0.05, scale: sc });
       if (a) group.agents.push(a);
     }
     groups.set(event.id, group);
@@ -445,8 +462,9 @@ export function createActors(THREE, scene, world, settings) {
     if (cx !== fitV.x || cy !== fitV.y) { fitV.x = cx; fitV.y = cy; sp.position.copy(fitV.unproject(cam)); }
   }
   const moveTo = (a, t, sp, dt) => { const dx = t.x - a.x; const dy = t.y - a.y; const dz = t.z - a.z; const d = Math.hypot(dx, dy, dz); if (d > 0.3) { const k = Math.min(1, (sp * dt) / d); a.x += dx * k; a.y += dy * k; a.z += dz * k; if (Math.hypot(dx, dz) > 0.5) a.heading = Math.atan2(dx, dz); } return d; };
-  function update(dt, t, camera, { storm = 0 } = {}) {
+  function update(dt, t, camera, { storm = 0, air = null } = {}) {
     FLEET.uTime.value = t % 3600;
+    for (const m of poolMats) m.opacity = 0.1 + 0.5 * (world.env ? world.env.night : 1);
     camTmp.copy(camera.position);
     const now = performance.now();
     for (const [id, g] of groups) {
@@ -454,14 +472,18 @@ export function createActors(THREE, scene, world, settings) {
       let arrived = 0;
       for (const a of g.agents) {
         if (a.delay > 0) { a.delay -= dt; continue; }
+        if (g.kind === 'boat') {
+          if (g.phase === 'advance') { if (sailIn(a, eventBoats(), dt, a.speed)) arrived++; a.phase += dt * 3; continue; }
+          if (g.phase === 'retreat' && !a.burn && !a.sink) { if (sailOut(a, eventBoats(), dt, a.speed, CITY_R + 150)) a.fade = Math.max(0, a.fade - dt * 0.6); continue; }
+        }
         if (g.phase === 'advance') { if (moveTo(a, { x: a.tx, y: a.ty, z: a.tz }, a.speed, dt) < 3) arrived++; a.phase += dt * 3; }
         else if (g.phase === 'retreat') {
           if (a.burn) { a.scale = Math.max(0, a.scale - dt * 0.6 * (a.scale > 1 ? a.scale : 1)); a.y += dt * 2; if (a.scale < 0.05) a.fade = 0; }
           else if (a.sink) { a.y -= dt * 2.4; a.fade = Math.max(0, a.fade - dt * 0.35); }
-          else { moveTo(a, g.start, a.speed, dt); const rr = Math.hypot(a.x, a.z); if (rr > CITY_R + 150) a.fade = Math.max(0, a.fade - dt * 0.6); }
+          else { moveTo(a, a.sx === undefined ? g.start : { x: a.sx, y: a.sy, z: a.sz }, a.speed, dt); const rr = Math.hypot(a.x, a.z); if (rr > CITY_R + 150) a.fade = Math.max(0, a.fade - dt * 0.6); }
         }
       }
-      if (g.phase === 'advance' && (arrived >= Math.ceil(g.agents.length * 0.6) || g.t > 40)) { g.phase = 'hold'; g.hold = 2.4; respond(g); }
+      if (g.phase === 'advance' && (arrived >= Math.ceil(g.agents.length * 0.6) || g.t > 40)) { g.phase = 'hold'; g.hold = 2.4; if (g.kind === 'boat' && g.agents[0]) { g.cx = g.agents[0].x; g.cz = g.agents[0].z; } respond(g); }
       if (g.phase === 'hold') { g.hold -= dt; if (g.hold <= 0) g.phase = 'retreat'; }
       if (g.phase === 'retreat' && g.agents.every((a) => a.fade <= 0.02)) g.phase = 'gone';
       if (g.phase === 'gone' || g.t > 120) { const set = new Set(g.agents); for (const c of ENEMIES) c.remove((a) => set.has(a)); if (g.escort) { g.escort.escort = null; g.escort.post = null; } groups.delete(id); }
@@ -477,20 +499,19 @@ export function createActors(THREE, scene, world, settings) {
     // Pilots: idle by the pier; one leads an arriving ally in.
     const arriving = [...allyBoats.agents, ...cargoShips.agents].find((b) => b.leg === 0);
     pilots.agents.forEach((p, i) => {
-      if (arriving && i === 0) moveTo(p, insideCity({ x: arriving.x - 30, y: -3.4, z: arriving.z - 8 }), 34, dt);
-      else { const ang = t * 0.1 + p.a0; moveTo(p, { x: p.home.x + Math.sin(ang) * 18, y: -3.4, z: p.home.z + Math.cos(ang) * 6 }, 6, dt); }
+      if (arriving && i === 0) moveTo(p, { x: p.home.x + 6, y: -3.4, z: p.home.z + 5 }, 8, dt); // out to the lane's edge to meet it
+      else { const ang = t * 0.1 + p.a0; moveTo(p, { x: p.home.x + Math.sin(ang) * 8, y: -3.4, z: p.home.z + Math.cos(ang) * 4 }, 6, dt); }
     });
     // Rovers on the embankment road; lights up in a storm or a flood.
     const flood = swarm.live > 10;
-    for (const a of rovers.agents) { a.x += a.dir * a.speed * dt; if (Math.abs(a.x) > 300) a.dir *= -1; a.heading = a.dir > 0 ? Math.PI / 2 : -Math.PI / 2; a.z = bankZ; a.y = 0; }
+    for (const a of rovers.agents) { a.x += a.dir * a.speed * dt; if ((a.x - a.x0) * a.dir > ROVER_BEAT) a.dir *= -1; a.heading = a.dir > 0 ? Math.PI / 2 : -Math.PI / 2; a.z = bankZ; a.y = 0; }
     roverLight.color.setHex(storm > 0.5 || flood ? 0xf5f7fa : 0x6a6f75);
     // Allies: boats sail to the pier and stay a while; partner drones visit and leave.
     for (const c of [allyBoats, cargoShips]) {
       for (const b of c.agents) {
         b.t += dt;
-        const leg = b.path[Math.min(b.leg, b.path.length - 1)];
-        if (b.leg < b.path.length) { if (moveTo(b, { x: leg.x, y: -3.4, z: leg.z }, b.speed, dt) < 3) b.leg++; }
-        else if (b.t > 60) b.fade = Math.max(0, b.fade - dt * 0.3);
+        if (b.leg < b.path.length) { if (sailIn(b, eventBoats(), dt, b.speed)) { b.leg++; b.stay = 18; } }
+        else if ((b.stay -= dt) <= 0) b.fade = Math.max(0, b.fade - dt * 0.3);
       }
       c.remove((b) => b.fade <= 0.02);
     }
@@ -527,6 +548,10 @@ export function createActors(THREE, scene, world, settings) {
     // is left out (its drones dock on its deck), and the patrol rings keep
     // their distance from it by design.
     if (world.obstacles && world.obstacles.topAt) for (const c of crowds) if (c.fly) for (const a of c.agents) keepClear(world.obstacles, a, dt);
+    // Nor through one another, or the helicopter: PG1's own have right of way.
+    const flying = air ? [air] : [];
+    for (const c of [commander, sentinels, repair, partners, workspaces, scanners, swarm]) for (const a of c.agents) if (!(a.delay > 0) && a.scale * a.fade > 0.3) flying.push(a);
+    keepApart(flying, Math.max(dt, 1e-3));
     for (const c of crowds) c.write(t, camTmp);
   }
 
@@ -567,6 +592,14 @@ export function createActors(THREE, scene, world, settings) {
     labelRects(cam) { return labels.filter((l) => l.sp.material.opacity > 0.05).map((l) => { const v = l.sp.position.clone(); cam.updateMatrixWorld(); const c = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld); const f = new THREE.Vector3(); cam.getWorldDirection(f); const depth = f.dot(v.clone().sub(c)); const tanH = Math.tan((cam.fov * Math.PI) / 360); v.project(cam); const hw = l.sp.scale.x / 2 / (depth * tanH * cam.aspect); const hh = l.sp.scale.y / 2 / (depth * tanH); return { x0: v.x - hw, x1: v.x + hw, y0: v.y - hh, y1: v.y + hh }; }); },
     // Every flying agent's position (tests: tests/browser/kingdom-flight.browser.test.mjs).
     flyers() { const out = []; crowds.forEach((c, ci) => { if (c.fly) for (const a of c.agents) if (!(a.delay > 0)) out.push({ crowd: ci, x: a.x, y: a.y, z: a.z }); }); return out; },
+    // Anything sharing its space with something else right now (tests: never): boats, drones, rovers.
+    clashes(cityBoats = []) {
+      const out = []; const boats = [...EVENT_BOATS.flatMap((c) => c.agents).filter((a) => a.fade > 0.05 && a.y < 0), ...pilots.agents.map((a) => ({ ...a, len: 8, wid: 2.6 }))];
+      const all = [...boats, ...cityBoats]; for (let i = 0; i < boats.length; i++) for (let j = i + 1; j < all.length; j++) if (touching(all[i], all[j])) out.push(`boat ${i} and ${j} of ${boats.length} at ${all[i].x.toFixed(1)}, ${all[i].z.toFixed(1)}`);
+      const fly = [commander, sentinels, repair, partners, workspaces, scanners, swarm].flatMap((c) => c.agents.filter((a) => !(a.delay > 0) && a.scale * a.fade > 0.3)); for (let i = 0; i < fly.length; i++) for (let j = i + 1; j < fly.length; j++) if (tooClose(fly[i], fly[j])) out.push(`drone ${i} and ${j}`);
+      const r = rovers.agents; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (Math.abs(r[i].x - r[j].x) < 4.8) out.push(`rover ${i} and ${j}`);
+      return out;
+    },
     // The seal in flight (Showcase: the Seal Forge shot follows it), or null.
     sealAt() { const p = props.find((x) => x.kind === 'seal'); return p ? { x: p.mesh.position.x, y: p.mesh.position.y, z: p.mesh.position.z } : null; },
     set onFire(fn) { onFire = typeof fn === 'function' ? fn : null; },
