@@ -29,7 +29,7 @@
   </script>
   <title>Project-Gifted1™</title>
   <link rel="icon" href="/brand/pg1-shield.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/brand/pg1-icon-192.png">
+  <link rel="apple-touch-icon" href="/brand/pg1-badge-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <!-- The Living lab style, shared by the Command Centre surfaces (the
        command panel, the error log, the check result card). -->
@@ -3042,9 +3042,21 @@
       box-shadow: var(--shadow-2);
     }
     #vision-caption.is-paused { color: var(--danger-text); border-color: var(--danger-text); }
+  
+    /* Opening screen, only when PG1 is opened from its badge (installed): the shield, a sweep of light, gone in about a second. CSS only, so it can't get stuck, and taps go through it. */
+    .app-open { display: none; }
+    @media (display-mode: standalone) {
+      .app-open { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: #0a0a0b; pointer-events: none; animation: app-open-out .35s .85s ease-in forwards; }
+      .app-open i { position: relative; width: min(56vw, 220px); aspect-ratio: 1; border-radius: 24%; overflow: hidden; background: url(/brand/pg1-open.webp) center / cover; }
+      .app-open i::after { content: ""; position: absolute; inset: -20%; background: linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, .55) 50%, transparent 58%); transform: translateX(-90%); animation: app-open-sweep .7s .1s ease-in-out forwards; }
+    }
+    @media (display-mode: standalone) and (prefers-reduced-motion: reduce) { .app-open { animation-duration: .01s; } .app-open i::after { display: none; } }
+    @keyframes app-open-out { to { opacity: 0; visibility: hidden; } }
+    @keyframes app-open-sweep { to { transform: translateX(90%); } }
   </style>
 </head>
 <body>
+  <div class="app-open" aria-hidden="true"><i></i></div>
 
   <!-- ICON SPRITE: PG1's own line icons (drawn for this app, no third-party
        set), referenced with <use href="#i-...">. All share one 24px grid,
