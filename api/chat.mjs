@@ -26,7 +26,7 @@ import { createSandboxStore } from '../lib/sandbox/store.mjs';
 import { secretEnvValues } from '../lib/handoff.mjs';
 import { collectImageInputs, imageInputDirective, imageCountLabel, describeSkipped, fileExtensionFor, redactLeakedSecrets, SECRET_PLACEHOLDER, SECRET_WARNING, MAX_IMAGES_PER_MESSAGE, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE_PX } from '../lib/visionInput.mjs';
 import { createChatStream, createReplyScrubber, readSseResponse, scrubIdentity, stripTranscriptLabels, wantsChatStream } from '../lib/chatStream.mjs';
-import { identityDirective, compactIdentityDirective, identityReplyDirective, identityReplyForHistory, spokenReplyDirective, whatPG1DoesDirective } from '../lib/identity.mjs';
+import { identityDirective, compactIdentityDirective, identityReplyDirective, identityReplyForHistory, dropUnaskedIntro, createIntroFilter, spokenReplyDirective, whatPG1DoesDirective } from '../lib/identity.mjs';
 import { businessStateText, classifyKeyQuestion, createReplySecretGuard, isErrorSummaryQuestion, licenceKeyDirective, neutralErrorRow, stripModelContext, SECRET_REFUSAL, SECRET_WITHHELD, SECRET_WITHHELD_NOTE } from '../lib/secretGuard.mjs';
 import { searchHistory } from '../lib/historySearch.mjs';
 import { createSseSynth, createVoiceStream, speechTextFor, stripAudioMetadata } from '../lib/voiceStream.mjs';
@@ -1832,6 +1832,7 @@ async function streamChatReply(stream, opts) {
       ? { label: `Looked at ${imagesLabel}`, result: skippedNote || imagesLabel, failed: !!skippedNote }
       : { label: `Could not look at ${imagesLabel}`, result: 'reply failed', failed: true });
   };
+  var introFilter = createIntroFilter(function (t) { replyScrubber.push(t); }, opts.promptText);
   var streamedText = '';
   var modelStartedAt = Date.now();
   var emitText = function (chunk) {
@@ -1840,10 +1841,10 @@ async function streamChatReply(stream, opts) {
     if (!streamedText) console.log(`[chat-timing] prep_ms=${modelStartedAt - opts.startTime} first_word_ms=${Date.now() - opts.startTime} request_id=${opts.requestId || '-'}`);
     // A later round's text starts a new paragraph after a first round's
     // lead-in ("Let me check that wallet.").
-    if (streamedText && !/\s$/.test(streamedText) && hooks.newRound) replyScrubber.push('\n\n');
+    if (streamedText && !/\s$/.test(streamedText) && hooks.newRound) { introFilter.flush(); replyScrubber.push('\n\n'); }
     hooks.newRound = false;
     streamedText += chunk;
-    replyScrubber.push(chunk);
+    introFilter.push(chunk);
   };
   var hooks = {
     signal: stream.signal,
@@ -2025,6 +2026,7 @@ async function streamChatReply(stream, opts) {
   }
   // The honesty note comes from the outcomes, not the model.
   var note = toolOutcomes.length ? unverifiedNote(toolOutcomes) : '';
+  introFilter.flush();
   if (note && result.text && !result.aborted && !stream.clientGone) replyScrubber.push('\n\n' + note);
   // HONEST ACTIONS (lib/honestActions.mjs): the reply is already on screen,
   // so a false "starting it now" gets a correction after it (and, for a lab
@@ -5172,7 +5174,7 @@ ${turnDirectives}${selfDirectiveText}${keyDirectiveText}${toolDirectiveText}${sp
     // requestTraceId and the operator sees a neutral sentence plus the ID.
     var modelFailed = !modelFetchResult.text;
     if (modelFailed) reportFailure('model_failed', modelFetchResult.error);
-    var replyText = modelFailed ? userFacingFailure(requestTraceId, 'reply') : stripTranscriptLabels(scrubIdentity(modelFetchResult.text, { replacement: identityChoice.reply }));
+    var replyText = modelFailed ? userFacingFailure(requestTraceId, 'reply') : stripTranscriptLabels(scrubIdentity(dropUnaskedIntro(modelFetchResult.text, promptText), { replacement: identityChoice.reply }));
     if (!modelFailed && redactReply) {
       // The text always comes from the guard (an error summary's engine
       // names are swapped without a label); the note only when it withheld.
