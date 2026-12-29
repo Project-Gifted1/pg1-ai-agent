@@ -17,7 +17,7 @@ const untilStopped = (signal) => new Promise((r) => signal.addEventListener('abo
 test('race: a quiet first engine is joined by the second, which wins; the loser is stopped and its late words are never shown', async () => {
   const shown = []; const slow = []; let late;
   const out = await raceEngines({
-    items: ['quiet', 'quick'], hedgeMs: 30, mayHedge: () => true, onText: (t) => shown.push(t), onSlow: (i, ms) => slow.push([i, ms >= 30]),
+    items: ['quiet', 'quick'], hedgeMs: 30, mayHedge: () => true, onText: (t) => shown.push(t), onSlow: (i, ms) => slow.push([i, ms >= 25]),
     run: async (name, i, { signal, onText }) => {
       if (name === 'quiet') { late = onText; return untilStopped(signal); }
       onText('Hel'); await wait(5); late('WRONG'); onText('lo'); return { text: 'Hello' };

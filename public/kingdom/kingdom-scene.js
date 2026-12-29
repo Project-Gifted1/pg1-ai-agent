@@ -44,6 +44,8 @@ import { createDebugOverlay } from '../sandbox/debug-overlay.js';
 import { lookFor, parseFx, applyFx, liveFog, fogFactorAt, FOG_CLEAR_M, minRenderScale, autoAllowed, createEffectLadder, liveMood, PHONE_MIN_SCALE, NIGHT_SKY } from './kingdom-look.js';
 
 // The hero look: golden hour, the sun low in the west behind the tower.
+// Seconds each way when the light of the surroundings changes over.
+export const ENV_FADE_S = 1.6;
 export const DUSK_SUN = Object.freeze({ elevation: 0.035, azimuth: (262 * Math.PI) / 180 });
 export const LIGHT_MODES = Object.freeze(['dusk', 'live']);
 // The tallest building round the centre is lower than this (kingdom-world.js).
@@ -469,6 +471,8 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
 
   // Image-based light from the sky (Balanced and up), refreshed every few minutes.
   let pmrem = null; let envRT = null; let envAt = -Infinity; const envGrey = new THREE.Color();
+  let nightEnv = null; let nightGone = false; const envFade = { v: 1 };
+  const nightEnvOn = () => !!nightEnv && scene.environment === nightEnv;
   const refreshEnv = () => {
     // High and up (Medium's post is only the final pass: no sky render every few minutes there).
     if (!settings.post || settings.post.aa === 'msaa' || !world.sky || hdri) return;
@@ -481,7 +485,7 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
       skyClone.material = world.sky.material.clone(); for (const [k, keep] of [['uTop', 0.3], ['uMid', 0.3], ['uHorizon', 0.6], ['uFog', 0.12]]) { const c = skyClone.material.uniforms[k].value; const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; c.lerp(envGrey.setRGB(l * 1.06, l, l * 0.93), 1 - keep); }
       const rt = pmrem.fromScene(envScene, 0.02, 0.1, 10000);
       if (envRT) envRT.dispose();
-      envRT = rt; scene.environment = rt.texture; scene.environmentIntensity = 0.9;
+      envRT = rt; if (!nightEnvOn()) scene.environment = rt.texture; // the night one stays: no one-frame swap every refresh
     } catch (e) { /* the hemisphere light is enough */ }
   };
 
@@ -645,12 +649,13 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
       if (rung === 'crowds') life.setDensity(on ? 1 : 0.5);
       if (rung === 'drones' && actors.setLean) actors.setLean(!on);
       if (rung === 'far') scene.traverse((o) => { if (FAR_DETAIL.includes(o.name)) o.visible = on; });
-      if (rung === 'hdri' && !on && nightEnv && scene.environment === nightEnv) scene.environment = envRT ? envRT.texture : null;
+      // Given up once, it stays given up: coming and going, it lit and unlit the whole ground.
+      if (rung === 'hdri' && !on) nightGone = true;
     }
   }) : null;
   // Loaded after the first frames, so the city appears first: the small night
   // HDRI and the facade normal detail (kingdom-look.js hdri, facade).
-  let nightEnv = null; let lazyStarted = false;
+  let lazyStarted = false;
   const loadLazy = async () => {
     if (offline || !settings.look) return;
     try {
@@ -724,11 +729,19 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     // The live grade follows the hour and the weather (night teal and orange).
     if (post && post.setMood && (Number(container.dataset.frames) || 0) % 30 === 0) { const mood = liveMood({ light, dusk, rain: look.rain, night: sky.night }); if (mood !== container.dataset.grade) { post.setMood(mood); container.dataset.grade = mood; } }
     // The night HDRI as the environment (loaded lazily, small) at night; the sky's by day.
-    if (nightEnv && !ladderOff.has('hdri')) { const night = sky.night > 0.5; if (night && scene.environment !== nightEnv) { scene.environment = nightEnv; scene.environmentIntensity = 0.18; } else if (!night && scene.environment === nightEnv) { scene.environment = envRT ? envRT.texture : null; scene.environmentIntensity = 0.9; } }
+    // Changed over by a slow fade (out, swap, in), never in one frame: the jump
+    // showed as the ground and the buildings flashing.
+    if (!hdri) {
+      const skyEnv = envRT ? envRT.texture : null; const want = nightEnv && !nightGone && sky.night > 0.5 ? nightEnv : skyEnv;
+      if (scene.environment !== want && scene.environment) { envFade.v = Math.max(0, envFade.v - Math.min(dt, 0.1) / ENV_FADE_S); if (envFade.v === 0) scene.environment = want; }
+      else if (scene.environment !== want) { envFade.v = envRT && scene.environment === null && !nightEnv ? 1 : 0; scene.environment = want; }
+      else envFade.v = Math.min(1, envFade.v + Math.min(dt, 0.1) / ENV_FADE_S);
+      if (scene.environment) scene.environmentIntensity = (scene.environment === nightEnv ? 0.18 : 0.9) * envFade.v * envFade.v * (3 - 2 * envFade.v);
+    }
     if (!lazyStarted && (Number(container.dataset.frames) || 0) > 20) { lazyStarted = true; loadLazy(); }
     if (now - envAt > 180000) { envAt = now; refreshEnv(); lastNight = Math.max(sky.night, dark * 0.6); if (post && post.setNight) post.setNight(lastNight); }
     actors.update(dt, t, camera, { storm: alarm });
-    life.update(dt, t, { dark, dusk, light, hour: lightMode === 'dusk' ? 19.5 : dublinHour(Date.now()), wet: wx.state.wet, rain: wx.state.rain, wind: wx.state.wind, external: actors.riverBoats ? actors.riverBoats() : [], cam: camera.position });
+    life.update(dt, t, { dark, dusk, light, hour: lightMode === 'dusk' ? 19.5 : dublinHour(Date.now()), wet: wx.state.wet, rain: wx.state.rain, wind: wx.state.wind, external: actors.riverBoats ? actors.riverBoats() : [], cam: camera.position, look: controls.target });
     // Windows by the hour in Dublin, and the day's weather (scenery), every few seconds.
     if (now - ambientAt > 5000) {
       ambientAt = now;
@@ -779,6 +792,10 @@ async function create3d(container, { coarse, threeUrl, onFocus, onTier, onCaptio
     const hardY = free ? 0 : clearCamera(camera.position, controls.target, world.obstacles, 2);
     if (hardY > camera.position.y) camera.position.y = hardY;
     camera.lookAt(controls.target);
+    // The near plane moves out with the distance (never past anything close: the
+    // camera keeps its clearance), so flat layers a few millimetres apart (road,
+    // pavement, paint) don't fight and flicker from far off.
+    { const near = Math.max(1, Math.min(8, camera.position.distanceTo(controls.target) * 0.03)); if (!offline && Math.abs(near - camera.near) > camera.near * 0.08) { camera.near = near; camera.updateProjectionMatrix(); } }
     if (world.obstacles.hit(camera.position.x, camera.position.y, camera.position.z, 0)) camInside++;
     // Showcase: wet streets follow the rain, mirrors once a frame, the grain moves.
     if (offline) {

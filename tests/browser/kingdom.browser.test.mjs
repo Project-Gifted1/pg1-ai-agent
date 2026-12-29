@@ -197,7 +197,7 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   // At 412 px this is Medium on a phone, the lean city (1.23, kingdom-look.js):
   // no rooftop steam, radar or crane (Balanced and Cinematic keep them).
   for (const n of ['rooftop-steam', 'rooftop-radar', 'construction-crane']) assert.ok(!inside.names.includes(n), `${n} is not drawn on the lean phone city`);
-  for (const n of ['car-bodies', 'buses', 'tram', 'water-taxis-and-ferries', 'aircraft', 'birds', 'street-light-pools', 'zebra-crossings', 'manhole-covers', 'plaza-fountain', 'plaza-benches', 'pavements', 'kerbs']) assert.ok(inside.names.includes(n), `${n} missing`);
+  for (const n of ['car-bodies', 'buses', 'tram', 'water-taxis-and-ferries', 'aircraft', 'birds', 'street-light-pools', 'zebra-crossings', 'manhole-covers', 'plaza-fountain', 'plaza-benches', 'sidewalks', 'kerbs', 'kerbs']) assert.ok(inside.names.includes(n), `${n} missing`);
   for (const n of ['pg1-tower', 'tower-gold-accent', 'tower-crown-lights', 'river', 'bridge-arch', 'bridge-west', 'moored-boats', 'pier-deck', 'skyline-twist', 'skyline-crown', 'rooftop-plant', 'aircraft-lights', 'lane-markings', 'traffic-lights', 'pedestrians', 'tree-crowns', 'river-light-streaks', 'embankment-railing']) assert.ok(inside.names.includes(n), `${n} missing`);
 
   // PG1 state and the HUD (plurals).

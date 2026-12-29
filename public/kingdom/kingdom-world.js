@@ -833,11 +833,12 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   for (let k = -12; k <= 12; k++) {
     // North-south avenues stop at the river (only the bridges cross it).
     for (const [len, cz] of [[4500 + RIVER.z - RIVER.half, (RIVER.z - RIVER.half - 4500) / 2], [4500 - RIVER.z - RIVER.half, (RIVER.z + RIVER.half + 4500) / 2]]) {
-      const ns = named(new THREE.Mesh(new THREE.PlaneGeometry(ROAD_W, len), mats.asphalt), 'road');
+      const ns = named(new THREE.Mesh(new THREE.PlaneGeometry(ROAD_W, len, 1, 10), mats.asphalt), 'road');
       ns.rotation.x = -Math.PI / 2; ns.position.set(k * GRID, 0.03, cz); root.add(ns);
     }
     const z = k * GRID - 40;
-    if (!inRiver(z)) { const ew = named(new THREE.Mesh(new THREE.PlaneGeometry(9000, ROAD_W), mats.asphalt), 'road'); ew.rotation.x = -Math.PI / 2; ew.position.set(0, 0.03, z); root.add(ew); }
+    // In lengths, not one 9 km quad (kingdom-wet.js says why).
+    if (!inRiver(z)) { const ew = named(new THREE.Mesh(new THREE.PlaneGeometry(9000, ROAD_W, 20, 1), mats.asphalt), 'road'); ew.rotation.x = -Math.PI / 2; ew.position.set(0, 0.03, z); root.add(ew); }
   }
   // Pavements: a 4 m strip of light concrete on both sides of every road,
   // 15 cm high (the kerb reads in the low sun), one instanced mesh (one draw
@@ -1077,7 +1078,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     const gardenGeo = new THREE.BoxGeometry(1, 0.6, 1); gardenGeo.translate(0, 0.3, 0);
     const garden = named(new THREE.InstancedMesh(gardenGeo, mats.grass, Math.max(1, gardens.length)), 'roof-gardens');
     gardens.forEach((g, i) => set(garden, i, g.x, g.y, g.z, g.w, 1, g.d, g.ry)); garden.count = gardens.length;
-    const railGeo = new THREE.BoxGeometry(1, 1.1, 1); railGeo.translate(0, 0.55, 0);
+    const railGeo = new THREE.BoxGeometry(1, 1.1, 1); railGeo.translate(0, 0.55, 0); { const ix = Array.from(railGeo.index.array); ix.splice(12, 12); railGeo.setIndex(ix); railGeo.clearGroups(); } // four glass sides: a floor pane lay exactly on the roof and flickered across it
     const railMat = new THREE.MeshStandardMaterial({ color: 0x9fb4c4, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.BackSide });
     const rail = named(new THREE.InstancedMesh(railGeo, railMat, Math.max(1, rails.length)), 'roof-terrace-rails');
     rails.forEach((g, i) => set(rail, i, g.x, g.y, g.z, g.w, 1, g.d, g.ry)); rail.count = rails.length;
@@ -1123,7 +1124,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
         if (tr() < 0.85) treeSpots.push([x, z]);
       }
     } }
-  const trunks = named(new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 3, 6), mats.trunk, treeSpots.length), 'tree-trunks');
+  const trunks = named(new THREE.InstancedMesh(settings.leanCity ? new THREE.CylinderGeometry(0.25, 0.35, 3, 5, 1, true) : new THREE.CylinderGeometry(0.25, 0.35, 3, 6), mats.trunk, treeSpots.length), 'tree-trunks');
   // The crowns sway with the real wind (a vertex offset, no extra draw call).
   mats.leaf.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, leafWind);
@@ -1391,7 +1392,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   const lampN = phone ? 90 : 220;
   const lampPoles = named(new THREE.InstancedMesh(new THREE.CylinderGeometry(0.15, 0.2, 8, 6), mats.steelDark, lampN), 'street-light-poles');
   const lampMat = new THREE.MeshBasicMaterial({ color: 0x6a6252 });
-  const lampHeads = named(new THREE.InstancedMesh(legacy ? new THREE.SphereGeometry(0.55, 5, 3) : new THREE.SphereGeometry(0.55, 8, 6), lampMat, lampN), 'street-lights'); // Legacy: 20-triangle lamp heads (the same glow at a phone's distance), keeping its night view under 150k triangles
+  const lampHeads = named(new THREE.InstancedMesh(legacy || settings.leanCity ? new THREE.SphereGeometry(0.55, 5, 3) : new THREE.SphereGeometry(0.55, 8, 6), lampMat, lampN), 'street-lights'); // Low and a phone's Medium: 20-triangle lamp heads (the same glow at a phone's distance), keeping its night view under 150k triangles
   for (let i = 0; i < lampN; i++) {
     const side = i % 2 ? 1 : -1; const x = -1600 + Math.floor(i / 2) * (3200 / (lampN / 2));
     set(lampPoles, i, x, 4, RIVER.z + side * (RIVER.half + 3)); set(lampHeads, i, x, 8.2, RIVER.z + side * (RIVER.half + 3));
@@ -1499,11 +1500,14 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   }
 
   // --- the Rate Shield: invisible until a gadget fires ---
+  // Only its rim and a ripple where it was hit, faded out towards the ground:
+  // a tint over the whole shell coloured the streets and roofs behind it, with
+  // a hard edge wherever it cut through them.
   const domeUniforms = { uThick: { value: 0 }, uTime: { value: 0 }, uColor: { value: new THREE.Color(0x9fe6ff) }, uHit: { value: new THREE.Vector3(1, 0, 0) }, uHitT: { value: 99 } };
   const dome = named(new THREE.Mesh(new THREE.SphereGeometry(CITY_R * 0.62, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.ShaderMaterial({
-    uniforms: domeUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: domeUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
     vertexShader: 'varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); vP = position; gl_Position = projectionMatrix*mv; }',
-    fragmentShader: 'uniform float uThick; uniform float uTime; uniform vec3 uColor; uniform vec3 uHit; uniform float uHitT; varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.5); float hex = 0.5 + 0.5 * sin(vP.x * 0.25 + uTime * 0.6) * sin(vP.y * 0.25) * sin(vP.z * 0.25 - uTime * 0.4); float d = acos(clamp(dot(normalize(vP), normalize(uHit)), -1.0, 1.0)) * 260.0; float ring = exp(-pow(d - uHitT * 90.0, 2.0) / 900.0) * max(0.0, 1.0 - uHitT / 2.8); float a = uThick * 0.3 * (f * 0.8 + 0.2) * (0.75 + 0.25 * hex) + ring * 0.4 * (0.4 + f); gl_FragColor = vec4(uColor, a); }'
+    fragmentShader: 'uniform float uThick; uniform float uTime; uniform vec3 uColor; uniform vec3 uHit; uniform float uHitT; varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 4.0); float hex = 0.5 + 0.5 * sin(vP.x * 0.25 + uTime * 0.6) * sin(vP.y * 0.25) * sin(vP.z * 0.25 - uTime * 0.4); float d = acos(clamp(dot(normalize(vP), normalize(uHit)), -1.0, 1.0)) * 260.0; float ring = exp(-pow(d - uHitT * 45.0, 2.0) / 220.0) * exp(-d / 70.0) * max(0.0, 1.0 - uHitT / 2.8); float low = smoothstep(8.0, 90.0, vP.y); float a = low * (uThick * 0.22 * f * (0.8 + 0.2 * hex) + ring * 0.45 * (0.6 + 0.4 * hex)); gl_FragColor = vec4(uColor, a); }'
   })), 'rate-shield');
   dome.visible = false; dome.renderOrder = 5;
   root.add(dome);
