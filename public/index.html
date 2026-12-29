@@ -29,7 +29,7 @@
   </script>
   <title>Project-Gifted1™</title>
   <link rel="icon" href="/brand/pg1-shield.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/brand/pg1-badge-192.png">
+  <link rel="apple-touch-icon" href="/brand/pg1-face-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <!-- The Living lab style, shared by the Command Centre surfaces (the
        command panel, the error log, the check result card). -->
@@ -1651,7 +1651,7 @@
     .pg1-avatar:focus-visible .pa-body { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 24px; }
     .pa-body { position: absolute; inset: 0; display: block; }
     .pa-body img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .28s ease; }
-    .pa-body img.is-on { opacity: 1; } .pa-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .pa-body.is-moving img { visibility: hidden; } .pa-body.is-quick img { transition: none; }
+    .pa-body img.is-on { opacity: 1; } .pa-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; transform: var(--lean, none); transform-origin: 50% 100%; } .pa-body.is-moving img { visibility: hidden; } .pa-body.is-quick img { transition: none; }
     .welcome .pa-body { -webkit-mask: linear-gradient(#000 62%, transparent 97%), linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); -webkit-mask-composite: source-in; mask: linear-gradient(#000 62%, transparent 97%), linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); mask-composite: intersect; }
     /* On the light page a fade to white looks like fog on dark armour, so
        there he stands in a navy roundel with a gold rim, his head above it. */
@@ -3081,16 +3081,17 @@
     }
     #vision-caption.is-paused { color: var(--danger-text); border-color: var(--danger-text); }
   
-    /* Opening screen, only when PG1 is opened from its badge (installed): the shield, a sweep of light, gone in about a second. CSS only, so it can't get stuck, and taps go through it. */
+    /* Opening screen, only when PG1 is opened from its badge (installed): PG1 himself, his eyes coming on, gone in just over a second. CSS only, so it can't get stuck, and taps go through it. */
     .app-open { display: none; }
     @media (display-mode: standalone) {
-      .app-open { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: #0a0a0b; pointer-events: none; animation: app-open-out .35s .85s ease-in forwards; }
-      .app-open i { position: relative; width: min(56vw, 220px); aspect-ratio: 1; border-radius: 24%; overflow: hidden; background: url(/brand/pg1-open.webp) center / cover; }
-      .app-open i::after { content: ""; position: absolute; inset: -20%; background: linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, .55) 50%, transparent 58%); transform: translateX(-90%); animation: app-open-sweep .7s .1s ease-in-out forwards; }
+      .app-open { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: radial-gradient(circle at 50% 46%, #2a1f0a 0, #100d08 34%, #0a0a0b 62%); pointer-events: none; animation: app-open-out .35s 1.15s ease-in forwards; }
+      .app-open i { position: relative; width: min(78vw, 340px); aspect-ratio: 1; background: url(/brand/avatar/idle.webp) center / contain no-repeat; -webkit-mask: linear-gradient(#000 62%, transparent 97%), linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); -webkit-mask-composite: source-in; mask: linear-gradient(#000 62%, transparent 97%), linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); mask-composite: intersect; animation: app-open-in .5s ease-out; }
+      .app-open i::after { content: ""; position: absolute; inset: 0; background: url(/brand/avatar/blink.webp) center / contain no-repeat; animation: app-open-wake .28s .42s ease-out forwards; }
     }
-    @media (display-mode: standalone) and (prefers-reduced-motion: reduce) { .app-open { animation-duration: .01s; } .app-open i::after { display: none; } }
+    @media (display-mode: standalone) and (prefers-reduced-motion: reduce) { .app-open, .app-open i { animation-duration: .01s; } .app-open i::after { display: none; } }
     @keyframes app-open-out { to { opacity: 0; visibility: hidden; } }
-    @keyframes app-open-sweep { to { transform: translateX(90%); } }
+    @keyframes app-open-in { from { opacity: 0; transform: scale(.96); } }
+    @keyframes app-open-wake { to { opacity: 0; } }
   </style>
 </head>
 <body>
@@ -6190,6 +6191,22 @@
     // self-reported browser facts sent with every chat request so the agent
     // can honestly answer questions about "your" environment instead of
     // guessing or refusing — see [CLIENT ENVIRONMENT] in api/chat.mjs.
+    // PG1's view of his own Command Centre (lib/selfMap.mjs): which screen is
+    // open and where its fixed parts are, as codes and positions. Never any
+    // text from the page: not a message, a feed line or what is being typed.
+    const SCREEN_PARTS = { menu: '#drawer-btn', mini: '.brand-wrap .pg1-avatar', light: '#header-status-dot', auto: '#auto-toggle', count: '#auto-count', save: '#save-thread-btn', plus: '#quick-menu-btn', strip: '#kingdom-mini', avatar: '#chat-container .pg1-avatar', cards: '#chat-container .welcome-suggestions', box: '#prompt-input', clip: '.composer [title="Attach files"]', mic: '#mic-btn', talk: '#converse-btn', slash: '#cmd-panel-btn', send: '.composer .execute-btn' };
+    const SCREEN_WINDOWS = { city: '#kingdom-screen', lab: '#lab-screen', radar: '#radar-screen', sandbox: '#sandbox-screen', threads: '#threads-modal', timeline: '#auto-modal', commands: '#cmd-modal', vision: '#vision-modal', errors: '#error-log-modal' };
+    function screenReport() {
+      try {
+        const w = window.innerWidth; const h = window.innerHeight; if (!w || !h) return null;
+        const box = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && cs.opacity !== '0' && r.bottom > 0 && r.top < h && r.right > 0 && r.left < w ? r : null; };
+        const view = Object.keys(SCREEN_WINDOWS).find((k) => { const r = box(SCREEN_WINDOWS[k]); return r && r.width > w * .5; }) || (welcomeShowing() ? 'home' : 'chat');
+        const pct = (v, of) => Math.max(0, Math.min(100, Math.round(v / of * 100)));
+        const parts = []; for (const k in SCREEN_PARTS) { const r = box(SCREEN_PARTS[k]); if (r) parts.push([k, pct(r.left + r.width / 2, w), pct(r.top + r.height / 2, h)]); }
+        const strip = document.getElementById('kingdom-mini'); const auto = document.getElementById('auto-toggle'); const count = document.getElementById('auto-count');
+        return { view, mood: avatarMood(), level: strip && !strip.hidden ? strip.dataset.level || 'calm' : null, auto: auto && auto.offsetParent ? auto.getAttribute('aria-checked') === 'true' : null, count: count && !count.hidden ? parseInt(count.textContent, 10) || 0 : null, parts };
+      } catch (e) { return null; }
+    }
     function getClientEnvironment() {
       try {
         return {
@@ -6199,7 +6216,8 @@
           viewportWidth: window.innerWidth || null,
           viewportHeight: window.innerHeight || null,
           online: typeof navigator.onLine === 'boolean' ? navigator.onLine : null,
-          localTime: new Date().toString()
+          localTime: new Date().toString(),
+          screen: screenReport()
         };
       } catch (e) {
         return null;
@@ -6601,7 +6619,10 @@
         },
         // The Speech language setting, read at every recogniser session.
         language: () => speechLanguage(),
-        openMic: () => PG1Voice.openMicrophone(),
+        // Automatic gain off where the mic only listens over PG1: it would turn his echo up in every pause.
+        openMic: () => PG1Voice.openMicrophone({ autoGain: !isAndroidBrowser() }),
+        outputLevel: () => voiceOutputLevel(),
+        duck: (on) => duckVoice(on),
         loadVad: () => PG1Voice.loadVad({
           loadRuntime: () => PG1Voice.loadOnnxRuntime(),
           modelUrl: '/voice/silero_vad_v5.onnx',
@@ -7087,6 +7108,7 @@
     }
     function avatarTick() {
       if (document.hidden) return;
+      if (!avatarMotionAsked && sessionUser) avatarMotion();
       const mood = avatarMood(); const now = Date.now(); const frames = AVATAR_FRAMES[mood];
       let frame = frames[0];
       if (!avatarStill && mood === 'speaking') frame = frames[Math.floor(now / 170) % 2];
@@ -7125,7 +7147,7 @@
     // for show. Loaded once the page is ready; without it he stays a still.
     var avatarMotionAsked = false;
     function avatarMotion() {
-      if (avatarMotionAsked || avatarStill || (navigator.connection && navigator.connection.saveData)) return;
+      if (avatarMotionAsked || avatarStill || (!sessionUser && navigator.connection && navigator.connection.saveData)) return; // data saver: only for the signed-in operator
       avatarMotionAsked = true;
       const go = () => setTimeout(() => { const el = document.createElement('script'); el.src = '/avatar-motion.js'; el.onload = () => { if (window.pg1Motion) window.pg1Motion.start({ mood: () => avatarMood() }); }; document.head.append(el); }, 600);
       if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
@@ -7709,6 +7731,7 @@
     const VOICE_FADE_SECONDS = 0.015;
     const VOICE_GAP_FADE_SECONDS = 0.005;
     const VOICE_SOURCE_RATE = 24000;
+    const VOICE_DUCK = 0.25;
     let voiceAudioCtx = null;
     let activeVoicePlayer = null;
     // The HTMLAudio element of the one-shot SPEAK path, so Stop reaches it too.
@@ -7827,12 +7850,14 @@
       let rate = VOICE_SOURCE_RATE;
       let scheduled = 0;
       let stopped = false;
-      let endInfo = null;
-      let master = null;
+      let endInfo = null; let ducked = false;
+      let master = null; let volume = null; let meter = null; let meterData = null;
       try {
         if (ctx.createGain) {
           master = ctx.createGain();
-          master.connect(ctx.destination);
+          // A second gain, for turning PG1 down while conversation mode listens over him, and a meter.
+          volume = ctx.createGain(); master.connect(volume); volume.connect(ctx.destination);
+          if (ctx.createAnalyser) { meter = ctx.createAnalyser(); meter.fftSize = 1024; master.connect(meter); }
         }
       } catch (e) {
         master = null;
@@ -7949,6 +7974,9 @@
           if (master) { try { master.disconnect(); } catch (e) { /* already disconnected */ } }
           changed();
         },
+        // How loud the voice is right now (after any turning down), 0 to 1; null without a meter.
+        level() { if (!meter || !meter.getFloatTimeDomainData) return null; if (!meterData) meterData = new Float32Array(meter.fftSize); meter.getFloatTimeDomainData(meterData); let sum = 0; for (let i = 0; i < meterData.length; i++) sum += meterData[i] * meterData[i]; return Math.sqrt(sum / meterData.length) * (ducked ? VOICE_DUCK : 1); },
+        duck(on) { ducked = !!on; if (volume && volume.gain && volume.gain.setTargetAtTime) { try { volume.gain.cancelScheduledValues(0); volume.gain.setTargetAtTime(on ? VOICE_DUCK : 1, ctx.currentTime, 0.02); } catch (e) { /* stays as it is */ } } },
         get stopped() { return stopped; },
         get playing() { return !stopped && sources.size > 0; },
         // Started and not finished: stays true across a short gap between
@@ -7979,6 +8007,14 @@
 
     function isVoicePlaying() {
       return !!((activeVoicePlayer && activeVoicePlayer.speaking) || (fallbackVoiceAudio && !fallbackVoiceAudio.paused && !fallbackVoiceAudio.ended));
+    }
+
+    // Conversation mode's two questions about PG1's own voice: how loud is it,
+    // and turn it down for a moment (public/voice/conversation.js createEchoGate).
+    function voiceOutputLevel() { return activeVoicePlayer && activeVoicePlayer.speaking && activeVoicePlayer.level ? activeVoicePlayer.level() : null; }
+    function duckVoice(on) {
+      if (activeVoicePlayer && activeVoicePlayer.duck) activeVoicePlayer.duck(on);
+      if (fallbackVoiceAudio) { try { fallbackVoiceAudio.volume = on ? VOICE_DUCK : 1; } catch (e) { /* fixed volume */ } }
     }
 
     // While a reply is being spoken, a small waveform sits beside the PG1

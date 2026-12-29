@@ -644,7 +644,7 @@ test('the page: switch beside the mic, status line with announcer, the module se
   assert.match(html, /<div id="converse-status" class="converse-status" hidden><span class="converse-dot" aria-hidden="true"><\/span><span class="converse-label">Listening<\/span><span class="converse-live" aria-hidden="true"><\/span><span class="converse-countdown" aria-hidden="true"><\/span><\/div>/);
   assert.match(html, /<div id="converse-announcer" class="sr-only" role="status" aria-live="polite"><\/div>/);
   // Mic constraints and the self-hosted files.
-  assert.match(moduleSrc, /echoCancellation: true, noiseSuppression: true, autoGainControl: true/);
+  assert.match(moduleSrc, /echoCancellation: true, noiseSuppression: true, autoGainControl: autoGain/);
   assert.match(moduleSrc, /'\/voice\/silero_vad_v5\.onnx'/);
   assert.match(moduleSrc, /'\/voice\/ort\.wasm\.min\.js'/);
   assert.doesNotMatch(moduleSrc, /https?:\/\//, 'the module never loads from a URL off this origin');
