@@ -32,7 +32,8 @@
 
 import { RIVER, PLAZA_R, inRiver } from './kingdom-world.js';
 import { airlinerGeometry, helicopterGeometry, hullGeometry, taxiCabinGeometry, fleetMaterial } from './kingdom-vehicles.js';
-import { walkerGeometry, walkerMaterial, walkerAttributes, walkerLook, WALKER_RANGE, WALKER_CAP } from './kingdom-people.js';
+import { createPeople, walkerLook, clipPhase, CLIP, FLAGS, WALKER_RANGE, WALKER_CAP } from './kingdom-people.js';
+import { createPlaces, PLACES, personAt } from './kingdom-places.js';
 import { createShops, plazaArcade, facadeUnits } from './kingdom-shops.js';
 import { createTraffic, GRID, ROAD_W, STOP_BACK, JUNCTION_HALF, ZEBRA_IN, ZEBRA_W, signalFor, LANE_OFFSET } from './kingdom-traffic.js';
 import { AIRLINER, airlinerLine, airlinerAt, airlinerStep, airlinerThrough } from './kingdom-flight.js';
@@ -40,7 +41,7 @@ import { AIRLINER, airlinerLine, airlinerAt, airlinerStep, airlinerThrough } fro
 export const TRAM_Z = -200;
 export { GRID };
 // Detailed walkers on a phone: the few nearest the eye, one draw call.
-export const PHONE_WALKERS = 36;
+export const PHONE_WALKERS = 28;
 export const PHONE_WALKER_RANGE = 60;
 // The share of the city's people out of doors by the hour (Dublin): few in
 // the small hours (but never empty: a city at night has people in it), a morning and an evening peak, busy at lunch.
@@ -76,7 +77,7 @@ export function citizenAt(p, t, hour, cx, cz) {
   const shopRy = p.alongX ? (p.side > 0 ? 0 : Math.PI) : (p.side > 0 ? Math.PI / 2 : -Math.PI / 2);
   // Runners are out in the morning and evening; commuters thin out at midday.
   const share = p.job === 'runner' && !(hour > 6 && hour < 9.5) && !(hour > 17 && hour < 21) ? 2 : p.share;
-  return { x, z, ry: pausing ? shopRy : walkRy, stride: pausing ? 0 : 1, on, share, alongX: p.alongX };
+  return { x, z, ry: pausing ? shopRy : walkRy, stride: pausing ? 0 : p.job === 'runner' ? 2 : 1, metres: gone * p.dir, on, share, alongX: p.alongX };
 }
 // Every colour the life uses, for the tests (none may be the enemy red).
 // A pedestrian: legs, a torso a little wider at the shoulders, arms and a
@@ -456,7 +457,10 @@ export function createLife(THREE, scene, world, settings) {
   const cafes = []; for (let i = 0; i < (phone ? 6 : 14); i++) { const a = 0.6 + (i / 14) * 1.9; cafes.push({ x: Math.cos(a) * (PLAZA_R - 14), z: Math.sin(a) * (PLAZA_R - 14) }); }
   const buskers = [{ x: -12, z: 46 }, { x: -10.6, z: 47.2 }, { x: 14, z: 47 }];
   const zebraPeds = traffic.peds;
-  const nFig = people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length + 4;
+  // The restaurants, shops, park and airport, with their own people (kingdom-places.js).
+  const places = settings.legacy ? null : createPlaces(THREE, root, { lean: phone, shadows: !!settings.shadows });
+  const sitePeople = places ? PLACES.flatMap((pl) => pl.people.map((p) => ({ p, pl }))) : [];
+  const nFig = sitePeople.length + people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length + 4;
   // Low-poly figures on Low and on a phone's Medium (settings.lowFigures).
   const streetLamp = { value: 0 };
   const personGeo = personGeometry(THREE, { low: !!settings.legacy || !!settings.lowFigures });
@@ -464,19 +468,14 @@ export function createLife(THREE, scene, world, settings) {
   const figures = dyn(named(new THREE.InstancedMesh(personGeo, personMaterial(THREE, streetLamp), nFig), 'pedestrians'));
   for (let i = 0; i < nFig; i++) figures.setColorAt(i, new THREE.Color(LIFE_COLOURS.figure[i % LIFE_COLOURS.figure.length]));
   root.add(figures);
-  // Near the camera, on the High, Cinematic and Showcase tiers only: the
-  // detailed walkers (kingdom-people.js: limbs with a walk cycle, varied
-  // clothes, heights and bags). A phone keeps the light figures alone.
+  // Near the camera, on every tier but Low: the modelled people
+  // (kingdom-people.js), as many as the tier can draw, nearest first.
   const walkCap = !detailed ? (settings.legacy ? 0 : PHONE_WALKERS) : settings.profile === 'showcase' ? WALKER_CAP.showcase : settings.tier === 'cinematic' ? WALKER_CAP.cinematic : WALKER_CAP.balanced;
-  let walkers = null; let walkAttr = null;
-  if (walkCap) {
-    const wg = walkerGeometry(THREE); walkAttr = walkerAttributes(THREE, walkCap);
-    wg.setAttribute('aWalk', walkAttr.walk); wg.setAttribute('aLegs', walkAttr.legs); wg.setAttribute('aSkin', walkAttr.skin); wg.setAttribute('aHair', walkAttr.hair);
-    walkers = dyn(named(new THREE.InstancedMesh(wg, walkerMaterial(THREE, streetLamp), walkCap), 'pedestrians-near'));
-    walkers.count = 0; walkers.frustumCulled = false; walkers.castShadow = true;
-    walkers.setColorAt(0, new THREE.Color(0xffffff)); root.add(walkers);
-  }
-  const walkCol = new THREE.Color();
+  const nearLamp = { value: 0 };
+  const near = walkCap ? createPeople(THREE, root, { cap: walkCap, lite: phone, lamp: nearLamp, shadows: !!settings.shadows, name: (o, n) => dyn(named(o, n)) }) : null;
+  const dists = []; let nearR = detailed ? WALKER_RANGE : PHONE_WALKER_RANGE;
+  const looks = new Map(); const lookOf = (seed, o) => { let l = looks.get(seed); if (!l) { l = walkerLook(seed, o); if (o && o.grown && l.kind === 2) l = walkerLook(seed, { ...o, kind: seed % 2 }); looks.set(seed, l); } return l; };
+  const CAFE = [{ clip: 'eat', look: { kind: 0 } }, { clip: 'sitTalk', look: { kind: 1 } }]; const GROWN = { grown: true }; const KID = { kind: 2 }; const CARRY = new Set(['walk', 'stand', 'hold']);
   // Modelled shop fronts (kingdom-shops.js) on the same tiers: round the
   // plaza's edge, the shopping centre, the shop parade and the podiums near the centre.
   const shops = detailed ? createShops(THREE, root, [...plazaArcade(PLAZA_R), ...facadeUnits((world.retail || []).filter((p) => p.kind || Math.hypot(p.x, p.z) < 460))]) : null;
@@ -641,7 +640,8 @@ export function createLife(THREE, scene, world, settings) {
     stepTraffic(dt, external) { traffic.step(dt, external); },
     // Where the helicopter is (drones keep clear of it), or null.
     air: () => { if (!heli) return null; const [x, z] = heliPath(heli.a); return { x, y: heli.alt, z, scale: 5.5 }; },
-    counts: () => ({ walkersNear: walkers ? walkers.count : 0, shopUnits: shops ? shops.count : 0, vehicles: traffic.vehicles.length, people: people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length, boats: traffic.boats.length, planes: planes.length, birds: nBirds, gulls: nGulls, cyclists: nBikes, trams: traffic.trams.length, overlaps: traffic.overlaps().length }),
+    places: () => (places ? places.visible() : []),
+    counts: () => ({ walkersNear: near ? near.count : 0, peopleReady: near ? near.ready : null, peopleError: near ? near.error : null, shopUnits: shops ? shops.count : 0, vehicles: traffic.vehicles.length, people: people.length + zebraPeds.length + stopPeople.length + cafes.length * 2 + buskers.length, boats: traffic.boats.length, planes: planes.length, birds: nBirds, gulls: nGulls, cyclists: nBikes, trams: traffic.trams.length, overlaps: traffic.overlaps().length }),
     update(dt, t, { dark = 0, dusk = 0, light = 1, hour = 19.5, wet = 0, rain = 0, wind = 0, external = [], cam = null, look = null } = {}) {
       traffic.step(Math.min(dt, 0.1), { external });
       // Signal heads.
@@ -747,31 +747,57 @@ heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliP
       // People. Index fi runs over every figure; umbrellas follow some in the rain.
       let fi = 0; let di = 0;
       const umbShare = Math.min(0.85, rain * 1.2 + (wet > 0.5 ? 0.15 : 0));
-      let ni = 0; const range = detailed ? WALKER_RANGE : PHONE_WALKER_RANGE; const R2 = range * range;
-      // stride: 1 walking, 0 standing, -1 never detailed (seated at a café).
-      const put = (x, y, z, ry, seed, stride = 1) => {
+      const maxR = detailed ? WALKER_RANGE : PHONE_WALKER_RANGE; if (near) near.begin();
+      // Which way the camera looks on the plan: nobody behind it is modelled.
+      let vx = 0; let vz = 0; if (cam && look) { vx = look.x - cam.x; vz = look.z - cam.z; const vl = Math.hypot(vx, vz) || 1; vx /= vl; vz /= vl; }
+      const nearCap = Math.floor(walkCap * Math.max(phone ? 0.75 : 0.4, density)); dists.length = 0;
+      // stride: 2 running, 1 walking, 0 standing, -1 seated. o: { clip, look, metres }.
+      const put = (x, y, z, ry, seed, stride = 1, o = null) => {
         // A step: the stride's phase from the distance walked (about 0.75 m a
         // step), so a walker rises a little mid-stride and sways side to side
         // in time with their pace, and someone standing still stands still.
+        const go = Math.min(1, Math.max(0, stride));
         const ph = (Math.abs(x) + Math.abs(z)) * (Math.PI / 0.75) + seed;
-        const bob = Math.abs(Math.sin(ph)) * 0.045 * Math.max(0, stride);
-        const umb = ((seed * 2654435761) >>> 0) / 4294967296 < umbShare;
-        if (walkers && stride >= 0 && cam && ni < walkCap * density && (x - cam.x) ** 2 + (z - cam.z) ** 2 < R2) {
-          // Near: a detailed walker in place of the light figure.
-          const lk = walkerLook(seed); const hgt = lk.height;
-          set(walkers, ni, x, y + bob * 0.6, z, ry, lk.build * FIG, hgt * FIG, lk.build * FIG);
-          walkAttr.walk.setXYZW(ni, ph, stride, umb ? 0 : lk.bag, lk.coat);
-          walkAttr.legs.setXYZ(ni, ...lk.trousers); walkAttr.skin.setXYZ(ni, ...lk.skin); walkAttr.hair.setXYZ(ni, ...lk.hair);
-          walkers.setColorAt(ni, walkCol.setHex(lk.top));
-          ni++; hide(figures, fi);
-          if (umb) set(umbrellas, fi, x, y + (hgt * FIG - 1) * 1.75, z, ry); else hide(umbrellas, fi);
-        } else {
-          set(figures, fi, x, y + bob, z, ry, FIG, FIG, FIG, 0, Math.sin(ph) * 0.035 * Math.max(0, stride));
-          if (umb) set(umbrellas, fi, x, y + (FIG - 1) * 1.75, z, ry); else hide(umbrellas, fi);
+        const lk = near ? lookOf(seed, o ? o.look : GROWN) : null;
+        const umb = stride >= 0 && !(o && o.dry) && (!lk || lk.kind !== 2) && ((seed * 2654435761) >>> 0) / 4294967296 < umbShare;
+        if (near && near.ready && cam) {
+          const dx = x - cam.x; const dz = z - cam.z; const d2 = dx * dx + dz * dz; const ahead = dx * vx + dz * vz;
+          if (d2 < maxR * maxR && ahead > -2 && ahead * ahead > d2 * 0.5) {
+            dists.push(d2);
+            if (d2 <= nearR * nearR) {
+              const d = Math.sqrt(d2);
+              // Life size close up; on a phone a little larger further off, as the light figures are.
+              const sc = 1 + (FIG - 1) * Math.min(1, Math.max(0, (d - 28) / 28));
+              let clip = o && o.clip ? o.clip : stride === 2 ? 'run' : stride > 0 ? 'walk' : stride === 0 ? 'stand' : 'sit';
+              if (umb) clip = stride > 0 ? 'umbrella' : 'umbrellaStand';
+              const metres = (o && o.metres !== undefined ? o.metres : x * Math.sin(ry) + z * Math.cos(ry)) / (sc * (lk.kind === 2 ? 0.72 : 1));
+              let drop = CARRY.has(clip) ? 0 : FLAGS.bag; if (clip === 'sit' || clip === 'eat' || clip === 'sitTalk') drop |= FLAGS.coat;
+              if (near.put(x, y, z, ry, lk, CLIP[clip], clipPhase(clip, t, metres, seed), sc, o && o.flags ? o.flags : 0, drop)) {
+                hide(figures, fi);
+                if (umb) set(umbrellas, fi, x + Math.sin(ry) * 0.12, y + (lk.height * sc - 1) * 1.75 + 0.08, z + Math.cos(ry) * 0.12, ry); else hide(umbrellas, fi);
+                fi++; return;
+              }
+            }
+          }
         }
+        // Never a light figure right in front of the eye.
+        if (near && near.ready && cam && (x - cam.x) ** 2 + (z - cam.z) ** 2 < 144) { hide(figures, fi); hide(umbrellas, fi); fi++; return; }
+        const bob = Math.abs(Math.sin(ph)) * 0.045 * go; const s = FIG * (lk && lk.kind === 2 ? 0.7 : 1);
+        set(figures, fi, x, y + bob - (stride < 0 ? 0.42 : 0), z, ry, s, s, s, 0, Math.sin(ph) * 0.035 * go);
+        if (umb) set(umbrellas, fi, x, y + (FIG - 1) * 1.75, z, ry); else hide(umbrellas, fi);
         fi++;
       };
-      streetLamp.value = (phone ? 0.95 : 0.6) * dark;
+      // The people of the places in view, first: they are what is being looked at.
+      if (places) places.update(cam, t, dark);
+      const bedtime = hour >= 22 || hour < 6.5;
+      sitePeople.forEach(({ p, pl }, i) => {
+        if (!places.sets[pl.id].visible || (p.kid && bedtime && pl.id !== 'airport')) return;
+        const q = personAt(p, t);
+        if (!p.o) p.o = { clip: p.clip, flags: p.flags || 0, metres: 0, dry: pl.id !== 'park' || !p.walk, look: { ...(p.kind !== undefined ? { kind: p.kind } : {}), ...(p.fit !== undefined ? { fit: p.fit } : {}), ...(p.grown ? GROWN : {}) } };
+        p.o.metres = q.metres; const seated = p.clip === 'sit' || p.clip === 'eat' || p.clip === 'sitTalk';
+        put(q.x, (pl.id === 'airport' ? 0.36 : pl.id === 'park' ? 0.12 : 0.13) + (p.y || 0), q.z, q.ry, 200003 + i * 13, seated ? -1 : q.moving ? 1 : 0, p.o);
+      });
+      streetLamp.value = (phone ? 0.7 : 0.6) * dark; nearLamp.value = 0.42 * dark;
       // Round the place looked at, not the camera: from a drone's height the
       // camera is over other streets, and the ones on screen stood empty.
       const here = look || cam; const out = peopleOut(hour); const cx = here ? here.x : 0; const cz = here ? here.z : 0;
@@ -782,17 +808,20 @@ heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliP
           if (!p.street && q.on) { q.x += q.alongX ? 0 : 0.75; q.z += q.alongX ? 0.75 : 0; }
           p.at = q;
           if (!q.on || q.share > out) { hide(figures, fi); hide(umbrellas, fi); fi++; return; }
-          put(q.x, y, q.z, q.ry, i, q.stride); return;
+          if (!p.o) p.o = p.street ? { look: GROWN, metres: 0 } : i % 5 < 2 ? { look: KID, metres: 0 } : { look: GROWN, metres: 0 };
+          p.o.clip = p.o.look === KID && q.stride === 1 ? 'hold' : p.job === 'idler' && !q.stride ? 'phone' : undefined; p.o.metres = q.metres;
+          put(q.x, y, q.z, q.ry, i, q.stride, p.o); return;
         }
         if (((i * 2654435761) >>> 0) / 4294967296 > out) { hide(figures, fi); hide(umbrellas, fi); fi++; return; }
         if (p.ring) { p.a += p.speed * dt; if (p.arc) { if (p.a > p.arc[1]) p.a = p.arc[0]; else if (p.a < p.arc[0]) p.a = p.arc[1]; } x = Math.cos(p.a) * p.ring; z = Math.sin(p.a) * p.ring; ry = -p.a + (p.speed < 0 ? Math.PI : 0); }
         else if (p.bank) { p.pos += p.speed * dt; { const bw = BANK_WIN * 2; let u = p.pos - cx + BANK_WIN; u = ((u % bw) + bw) % bw; x = cx - BANK_WIN + u; } if (Math.abs(x) > 1700) { hide(figures, fi); hide(umbrellas, fi); fi++; return; } z = RIVER.z + p.bank * (RIVER.half + 2); ry = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2; }
         else if (p.bridge) { p.pos += p.speed * dt; if (p.pos > RIVER.z + 55) p.pos = RIVER.z - 55; if (p.pos < RIVER.z - 55) p.pos = RIVER.z + 55; x = p.side; z = p.pos; y = 10.05; ry = p.speed > 0 ? 0 : Math.PI; }
         else { p.pos += p.speed * dt; if (p.pos > 800) p.pos -= 1600; if (p.pos < -800) p.pos += 1600; if (p.alongX) { x = p.pos; z = p.lane; ry = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2; } else { x = p.lane; z = inRiver(p.pos) ? RIVER.z + RIVER.half + 3 : p.pos; ry = p.speed > 0 ? 0 : Math.PI; } }
-        put(x, y + Math.abs(Math.sin(t * 6 + i)) * 0.05, z, ry, i);
+        if (p.ring) { if (!p.o) p.o = { look: GROWN, metres: 0 }; p.o.metres = Math.abs(p.a) * p.ring * (p.speed * p.a < 0 ? -1 : 1); }
+        put(x, y, z, ry, i, 1, p.ring ? p.o : null);
       });
       zebraPeds.forEach((p, i) => {
-        put(p.x, 0.05 + (p.state === 'cross' ? Math.abs(Math.sin(t * 7 + i)) * 0.05 : 0), p.z, p.heading, i + 7919, p.state === 'cross' ? 1 : 0);
+        put(p.x, 0.05, p.z, p.heading, i + 7919, p.state === 'cross' ? 1 : 0);
         if (p.dog) { set(dogs, di++, p.x + Math.cos(p.heading) * 0.8, 0.02, p.z - Math.sin(p.heading) * 0.8, p.heading); }
       });
       // People at bus stops: off and on while a bus waits at their stop.
@@ -803,7 +832,7 @@ heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliP
         put(p.x, 0.05, p.z, 0, i + 104729, p.board > 0.02 && p.board < 0.98 ? 1 : 0);
       });
       // Café tables (two seated each) and the buskers, swaying.
-      cafes.forEach((c, i) => { put(c.x + 0.8, -0.3, c.z, Math.PI / 2, i * 3 + 11, -1); put(c.x - 0.8, -0.3, c.z, -Math.PI / 2, i * 3 + 12, -1); });
+      cafes.forEach((c, i) => { put(c.x + 0.8, 0.05, c.z, -Math.PI / 2, i * 3 + 11, -1, CAFE[i % 2]); put(c.x - 0.8, 0.05, c.z, Math.PI / 2, i * 3 + 12, -1, CAFE[(i + 1) % 2]); });
       buskers.forEach((b, i) => { set(figures, fi, b.x, 0.05, b.z, Math.PI + Math.sin(t * 2.2 + i) * 0.15, 1, 1, 1, Math.sin(t * 2.2 + i * 1.7) * 0.06, 0); hide(umbrellas, fi); fi++; });
       // A few dogs on leads along the embankment.
       for (let n = 0; n < 6; n++) { const pos = ((t * 1.2 + n * 230) % 1400) - 700; set(dogs, di++, pos, 0.02, RIVER.z - RIVER.half - 1.4, Math.PI / 2); put(pos - 1.2, 0.05, RIVER.z - RIVER.half - 2, Math.PI / 2, n + 31); }
@@ -813,7 +842,8 @@ heli.a += heli.v * dt; const [hx, hz] = heliPath(heli.a); const [nx, nz] = heliP
       figures.count = shown; umbrellas.count = shown; umbrellas.visible = umbShare > 0.01; dogs.visible = di > 0 && density >= 1;
       figures.instanceMatrix.needsUpdate = true; umbrellas.instanceMatrix.needsUpdate = true; dogs.instanceMatrix.needsUpdate = true;
       if (shops) shops.update(cam, hour >= 8 && hour < 21.5 ? 1 : 0.15, dark);
-      if (walkers) { walkers.count = ni; walkers.instanceMatrix.needsUpdate = true; if (walkers.instanceColor) walkers.instanceColor.needsUpdate = true; for (const a of Object.values(walkAttr)) a.needsUpdate = true; }
+      // Next frame's circle: exactly wide enough for the nearest ones the tier can draw.
+      if (near) { near.end(); if (dists.length > nearCap) { dists.sort((a, b) => a - b); nearR = Math.sqrt(dists[Math.max(0, nearCap - 1)]); } else nearR = maxR; }
       // Cyclists: ordered along their track, never through each other.
       for (const north of [true, false]) {
         const lane = bikes.filter((b) => (b.dir > 0) === north).sort((a, b) => (b.x - a.x) * (north ? 1 : -1));

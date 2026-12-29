@@ -380,6 +380,7 @@ function streakTexture(THREE) {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+import { inPlace, placeBoxes, MALL, AIRPORT } from './kingdom-places.js';
 import { footprint } from './kingdom-flight.js';
 import { PIER } from './kingdom-river.js';
 import { buildEmblem, buildHologram, brandCanvas } from './kingdom-emblem.js';
@@ -938,7 +939,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     const tower = (q) => (q.ring === 'near' || q.ring === 'mid') && !q.kind;
     const kept = [];
     for (const l of lots) if (!tower(l) || !kept.some((q) => tower(q) && Math.hypot(l.x - q.x, l.z - q.z) < rad(l) + rad(q) + 4)) kept.push(l);
-    lots.length = 0; lots.push(...kept);
+    lots.length = 0; lots.push(...kept.filter((l) => legacy || !inPlace(l.x, l.z, Math.hypot(l.w, l.d) * 0.7 + 3) || l.kind === 'mall'));
   }
   const geos = {
     box: (() => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); return g; })(),
@@ -955,7 +956,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
   const detail = { podiums: [], lots: [] };
   const roofSpots = [];
   for (const l of lots) {
-    const ry = (l.seed % 1) * 0.3;
+    const ry = l.kind === 'mall' && !legacy ? 0 : (l.seed % 1) * 0.3; // the shopping centre squarely behind its doors
     const add = (kind, x, y, z, w, h, d, extra = {}, skip = 0) => { const part = { x, y, z, w, h, d, ry, seed: l.seed + seq[kind] * 0.01, style: l.style, ...extra }; part.aSeed = Math.floor(part.seed * 100) % 997; parts[kind].push(part); seq[kind] += 1 + skip; const f = footprint(w, d, ry, kind); obstacles.push({ x, z, hw: f.hw, hd: f.hd, top: y + h }); return part; };
     // A podium at street level under the tall ones.
     let base = 0;
@@ -1095,13 +1096,16 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     greens.push({ i, j, x: (i + 0.5) * GRID, z: (z0 + z1) / 2, w: GRID - 24, d: z1 - z0 }); }
   { const g = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.grass, greens.length), 'parks');
     greens.forEach((q, i) => set(g, i, q.x, 0.05, q.z, q.w, 1, q.d)); g.instanceMatrix.needsUpdate = true;
-    const paths = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.sidewalk, greens.length * 2), 'park-paths');
+    const paths = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.sidewalk, greens.length * 2 + 1), 'park-paths');
+    set(paths, greens.length * 2, 0, 0.09, RIVER.z - RIVER.half - 11, 560, 1, 4.6); // the rovers' lane, so they never drive on the grass
     greens.forEach((q, i) => { const L = Math.hypot(q.w, q.d); const a = Math.atan2(q.d, q.w); set(paths, i * 2, q.x, 0.09, q.z, L, 1, 3.2, a); set(paths, i * 2 + 1, q.x, 0.09, q.z, L, 1, 3.2, -a); });
     paths.instanceMatrix.needsUpdate = true; paths.receiveShadow = !!settings.shadows; root.add(paths); g.receiveShadow = !!settings.shadows; root.add(g); }
   // Green verges on both river banks, 16 m wide, under the roads that meet the
   // embankment (one instanced mesh, one draw call).
   { const v = named(new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.verge, 2), 'river-verges');
     [-1, 1].forEach((side, i) => set(v, i, 0, 0.02, RIVER.z + side * (RIVER.half + 8), 3000, 1, 16)); v.instanceMatrix.needsUpdate = true; v.receiveShadow = !!settings.shadows; root.add(v); }
+  // The squares, the airport and the shopping centre's front (kingdom-places.js): their buildings, and no trees or blocks on their ground.
+  if (!legacy) for (const b of placeBoxes()) obstacles.push(b);
   const treeSpots = [];
   { const tr = rng(17); const clear = (x, z) => !obstacles.some((o) => Math.abs(x - o.x) < o.hw + 3 && Math.abs(z - o.z) < o.hd + 3);
     for (const q of greens) for (let i = 0; i < (phone ? 16 : 32); i++) { const x = q.x + (tr() - 0.5) * (q.w - 8); const z = q.z + (tr() - 0.5) * (q.d - 8); const onPath = Math.abs(Math.abs((x - q.x) / q.w) - Math.abs((z - q.z) / q.d)) * Math.min(q.w, q.d) < 4; if (!onPath && clear(x, z)) treeSpots.push([x, z]); }
@@ -1125,6 +1129,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
         if (tr() < 0.85) treeSpots.push([x, z]);
       }
     } }
+  if (!legacy) { const keep = treeSpots.filter(([x, z]) => !inPlace(x, z, 2.5)); treeSpots.length = 0; treeSpots.push(...keep); }
   const trunks = named(new THREE.InstancedMesh(settings.leanCity ? new THREE.CylinderGeometry(0.25, 0.35, 3, 5, 1, true) : new THREE.CylinderGeometry(0.25, 0.35, 3, 6), mats.trunk, treeSpots.length), 'tree-trunks');
   // The crowns sway with the real wind (a vertex offset, no extra draw call).
   mats.leaf.onBeforeCompile = (sh) => {
@@ -1460,6 +1465,7 @@ float pgL(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 
   // hero shot's sightline.
   {
     const br = rng(311); const units = []; const taken = obstacles.map((o) => ({ x: o.x, z: o.z, hw: o.hw + 2.5, hd: o.hd + 2.5 }));
+    if (!legacy) taken.push({ x: MALL.x, z: -64, hw: MALL.hw, hd: 24 }, { x: AIRPORT.x, z: AIRPORT.z, hw: AIRPORT.hw + 6, hd: AIRPORT.hd + 6 });
     const cellOf = (v) => Math.floor(v / 100); const grid = new Map();
     const put = (o) => { for (let i = cellOf(o.x - o.hw); i <= cellOf(o.x + o.hw); i++) for (let j = cellOf(o.z - o.hd); j <= cellOf(o.z + o.hd); j++) { const k = i * 4096 + j; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(o); } };
     taken.forEach(put);

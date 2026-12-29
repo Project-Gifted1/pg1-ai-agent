@@ -63,7 +63,7 @@ test('Command Centre: /help panel, error log timeline and check result card at 3
   assert.deepEqual(await panel.locator('.cmd-group > summary > span:first-child').allTextContents(), REGISTRY.areas, 'grouped by area, in registry order before any use');
   assert.equal(await panel.locator('.cmd-group[open]').count(), 1, 'one group open');
   assert.equal(await panel.locator('.cmd-card[data-command="/auto on"] .lx-badge', { hasText: 'Confirms' }).count(), 1, 'dangerous badge');
-  assert.equal(await panel.locator('.cmd-card[data-command="/keys"] .lx-badge', { hasText: 'Operator' }).count(), 1, 'operator-only badge');
+  assert.equal(await panel.locator('.cmd-card[data-command="/keys"] .lx-badge', { hasText: 'Operator' }).count(), 0, 'only the exceptions carry a badge: the list is the operator\'s own');
   await help.locator('.cmd-group[open] .cmd-card').nth(2).scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(SHOTS_DIR, 'cc-help-panel-380-dark.png') });

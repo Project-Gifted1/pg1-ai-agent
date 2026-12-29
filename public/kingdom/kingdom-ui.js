@@ -21,7 +21,7 @@
 // says "Feed paused — showing last real events" and nothing new plays.
 
 import { CINEMATIC_PHONE_NOTE } from './kingdom-look.js';
-import { createEventStore, eventLine, enemyLine, defenceLine, dublinTime, verdictText, reasonLabel, replaySchedule, normalizeState, flagOf, originTag, plural, whenLabel, captionLine, tickerLine, countriesText, turnedAwayText, BADGE, GADGET_META } from './kingdom-data.js';
+import { createEventStore, miniLine, enemyLine, defenceLine, dublinTime, verdictText, reasonLabel, replaySchedule, normalizeState, flagOf, originTag, plural, whenLabel, captionLine, tickerLine, countriesText, turnedAwayText, BADGE, GADGET_META } from './kingdom-data.js';
 
 export const KINGDOM_POLL_MS = 5000;
 export const MINI_POLL_MS = 30000;
@@ -417,7 +417,7 @@ export function createKingdomUi({ creds, fetchImpl = (...a) => fetch(...a), doc 
     mini.dataset.role = latest.role;
     mini.dataset.level = store.threat.level;
     const line = $('kingdom-mini-line');
-    if (line) line.textContent = eventLine(latest);
+    if (line) line.textContent = miniLine(latest);
     const when = $('kingdom-mini-time');
     if (when) when.textContent = dublinTime(latest.last);
   }

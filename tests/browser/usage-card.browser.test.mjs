@@ -117,6 +117,7 @@ async function startServer() {
       try { parsed = body ? JSON.parse(body) : null; } catch (e) { parsed = null; }
       const json = (status, b) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
       if (url.pathname.startsWith('/api/')) {
+        if (url.pathname === '/api/chat' && req.method === 'OPTIONS') { res.writeHead(200); return res.end(); } // the page waking the server
         if (url.pathname === '/api/chat') {
           if (parsed && parsed.prompt === 'AUTH_VERIFY') return json(200, { authenticated: true });
           if (parsed && parsed.prompt === '/usage') return json(200, usage);

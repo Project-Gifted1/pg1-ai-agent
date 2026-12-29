@@ -75,6 +75,7 @@ function startStubServer() {
           if (parsed.op === 'ack') { delivered = true; return json(200, { ok: true, acknowledged: parsed.ids.length }); }
           return json(200, { ok: true });
         }
+        if (url.pathname === '/api/chat' && req.method === 'OPTIONS') { res.writeHead(200); return res.end(); } // the page waking the server
         if (url.pathname === '/api/chat') {
           if (parsed && parsed.prompt === 'AUTH_VERIFY') return json(200, { authenticated: true });
           log.chats.push(parsed);

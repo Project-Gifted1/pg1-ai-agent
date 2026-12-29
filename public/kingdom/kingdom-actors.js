@@ -504,7 +504,8 @@ export function createActors(THREE, scene, world, settings) {
     });
     // Rovers on the embankment road; lights up in a storm or a flood.
     const flood = swarm.live > 10;
-    for (const a of rovers.agents) { a.x += a.dir * a.speed * dt; if ((a.x - a.x0) * a.dir > ROVER_BEAT) a.dir *= -1; a.heading = a.dir > 0 ? Math.PI / 2 : -Math.PI / 2; a.z = bankZ; a.y = 0; }
+    // They only come out for one: on a quiet day they are parked away (nothing drives on the grass).
+    const out = storm > 0.5 || flood; for (const a of rovers.agents) { a.scale += ((out ? 1 : 0.0001) - a.scale) * Math.min(1, dt * 2); a.x += a.dir * a.speed * dt; if ((a.x - a.x0) * a.dir > ROVER_BEAT) a.dir *= -1; a.heading = a.dir > 0 ? Math.PI / 2 : -Math.PI / 2; a.z = bankZ; a.y = 0; }
     roverLight.color.setHex(storm > 0.5 || flood ? 0xf5f7fa : 0x6a6f75);
     // Allies: boats sail to the pier and stay a while; partner drones visit and leave.
     for (const c of [allyBoats, cargoShips]) {
