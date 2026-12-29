@@ -209,7 +209,7 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   assert.match(await page.locator('#kingdom-hud').textContent(), new RegExp(`^Defences active: ${listedTools({}).length} checks live · \\d+ probes? turned away today$`));
 
   // The billboards: real numbers from the feed only (threats, no payments).
-  await page.waitForFunction(() => /checks live/.test(document.getElementById('kingdom-view').dataset.billboard || ''), null, { timeout: 15000 });
+  await page.waitForFunction(() => /checks live/.test(document.getElementById('kingdom-view').dataset.billboard || ''), null, { timeout: scaledWait(0, 15000) });
   const day = await page.evaluate(() => window.kingdomUi.store.day.turned_away);
   assert.equal((await view(page)).billboard, billboardLines({ countries: N, threats: day, dayKind: await page.evaluate(() => window.kingdomUi.store.day.kind), checks: listedTools({}).length }).join(' | '));
   assert.ok(!/payment/.test((await view(page)).billboard));
@@ -217,7 +217,7 @@ test('PG1 City at 412 px: real-not-simulated claim, live arrivals, replays, Fix 
   assert.equal((await view(page)).light, 'live');
   assert.equal(Number((await view(page)).windowHour), Math.floor(dublinHour(Date.now())));
   await page.selectOption('#kingdom-light', 'dusk');
-  await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.windowHour === '19', null, { timeout: 15000 });
+  await page.waitForFunction(() => document.getElementById('kingdom-view').dataset.windowHour === '19', null, { timeout: scaledWait(0, 15000) });
   // The hero shot: the whole tower in view below the overlays, the crown emblem readable, nothing near the lens.
   await page.evaluate(() => window.kingdomUi.scene().home());
   await settle(page);
@@ -403,8 +403,8 @@ test(`desktop, ${IN_CI ? 'Phone tier (CI; Cinematic locally)' : 'Cinematic'}: th
   const h = fixtureCallerHashes();
   await page.evaluate(() => window.kingdomUi.scene().setDirector(true));
   for (let i = 0; i < 6; i++) control.addTelemetry({ event_type: 'tool_call', endpoint: '/api/a2a', status: 'rate_limited', tool_name: 'get_cve_batch', caller_hash: h.d, country_code: 'KR' });
-  await page.waitForFunction(() => window.kingdomUi.status().live.length > 0, null, { timeout: 20000, polling: 200 });
-  await page.waitForFunction(() => /^LIVE · \d+ s ago$/.test(document.querySelector('#kingdom-caption .kd-cap-when').textContent), null, { timeout: 20000, polling: 200 });
+  await page.waitForFunction(() => window.kingdomUi.status().live.length > 0, null, { timeout: scaledWait(0, 20000), polling: 200 });
+  await page.waitForFunction(() => /^LIVE · \d+ s ago$/.test(document.querySelector('#kingdom-caption .kd-cap-when').textContent), null, { timeout: scaledWait(0, 20000), polling: 200 });
   await settle(page);
   await shot(page, `kingdom-city-live-event-1280-${DESKTOP_TIER}-test-fixture.png`);
   assert.equal((await view(page)).camInside, '0');
