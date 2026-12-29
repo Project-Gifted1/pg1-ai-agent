@@ -11,8 +11,14 @@
 // without a renderer: tests/kingdom-poll.test.mjs.
 export const FAST_FRAME_MS = 250;
 export const MAX_SCALE = 6;
-export function scaledWait(msPerFrame, baseMs = 10000) {
-  const ms = Number(msPerFrame);
+// A few frames can be handed over in a burst and measure 30 ms on a runner that
+// really needs 600 to 1100 ms each (28 Dec 2026: "live arrival: 37 ms per
+// frame" beside "1081 ms per frame"), which left the wait unscaled and failed
+// a different City test each run. So in CI a frame counts as at least 1 s.
+export const CI_FRAME_MS = 1000;
+export function scaledWait(msPerFrame, baseMs = 10000, inCi = !!process.env.CI) {
+  const measured = Number(msPerFrame);
+  const ms = inCi ? Math.max(CI_FRAME_MS, Number.isFinite(measured) ? measured : 0) : measured;
   if (!Number.isFinite(ms) || ms <= FAST_FRAME_MS) return baseMs;
   return Math.round(baseMs * Math.min(MAX_SCALE, ms / FAST_FRAME_MS));
 }
