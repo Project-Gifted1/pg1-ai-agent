@@ -105,7 +105,7 @@ import { activeSkills, createSkillStore } from '../lib/skills/store.mjs';
 import { skillsIndexBlock, matchSkills, loadedSkillResult, LOAD_SKILL_TOOL } from '../lib/skills/skill.mjs';
 import { cleanTaskState, applyTaskCommand, isTaskCommand, updateFromReply, renderTaskState, resolveReference, referenceLine, clarifyingQuestion, fillCommandId, modelTaskUpdate } from '../lib/taskState.mjs';
 import { parseRelayCommand, isRelayCommand, relayEnvelope, relayedCommands, relayReplyText, relayTurnDirective, insertMessageRows, RELAY_DIRECTIVE, RELAY_USAGE, RELAY_SPEAKER } from '../lib/relay.mjs';
-import { cleanHistory, cleanSummary, splitHistory, foldSummary, renderConversation, recentTokenBudget, needsRoutingFloor, conversationTokens, cardLines, MAX_CARD_LINES, cheapModelCaller, SELF_CHECK_DIRECTIVE } from '../lib/contextWindow.mjs';
+import { FOLLOW_THREAD, cleanHistory, cleanSummary, splitHistory, foldSummary, renderConversation, recentTokenBudget, needsRoutingFloor, conversationTokens, cardLines, MAX_CARD_LINES, cheapModelCaller, SELF_CHECK_DIRECTIVE } from '../lib/contextWindow.mjs';
 
 // ---------------------------------------------------------------------
 // AUTH: lib/security/auth.mjs decides who the operator is for every route:
@@ -5046,7 +5046,7 @@ ${historyCapabilityText}- Slash commands and what they really do (describe them 
 - Integration test fixtures: fixed made-up inputs (e.g. hostname pg1-test-flagged.invalid, CVE-0000-0001, 0x7067312d… wallets, all listed in lib/fixtures.mjs and the README's "Test your integration" table) always return the same FLAGGED, CLEAN or UNKNOWN answer (plus a DELEGATED one for check_wallet_age) on /api/mcp (and the free check_* skills on /api/a2a), free for any caller, marked test_fixture: true — never on the REST /api/ioc endpoints, and never real threat data. The same fixtures work when you run a check from this chat (the card says "fixture"), so the operator can demo a check without any upstream call.
 
 ${turnDirectives}${selfDirectiveText}${keyDirectiveText}${toolDirectiveText}${spokenDirective}${imageInputDirective(imageCount, imageInput.skipped)}
-[CONTEXT]: The OPERATOR: and AGENT: lines below are the recent conversation, for background only. Never quote, repeat or continue them, and never begin a reply or a line with OPERATOR: or AGENT:; answer the operator's new message directly.\n${turnConversation || formattedArchive}${targetedHistoricalData}${turnNeed.vault ? supabaseFilesReport : ''}${formatClientEnvironment(clientEnv)}${isOperator && !relayTurn ? screenBlock(clientEnv && clientEnv.screen, promptText) : ''}${workLogText}${formatDeploymentContext()}${turnNeed.errors ? unresolvedErrorsReport : ''}`;
+[CONTEXT]: The OPERATOR: and AGENT: lines below are the recent conversation. ${FOLLOW_THREAD} Never quote, repeat or continue them, and never begin a reply or a line with OPERATOR: or AGENT:; answer the operator's new message directly.\n${turnConversation || formattedArchive}${targetedHistoricalData}${turnNeed.vault ? supabaseFilesReport : ''}${formatClientEnvironment(clientEnv)}${isOperator && !relayTurn ? screenBlock(clientEnv && clientEnv.screen, promptText) : ''}${workLogText}${formatDeploymentContext()}${turnNeed.errors ? unresolvedErrorsReport : ''}`;
     sysInstruction = slimCapabilities(sysInstruction, turnNeed);
     // Backstop: no deployment secret value ever reaches a model, whichever
     // block of the prompt or [CONTEXT] it might have come in through.
