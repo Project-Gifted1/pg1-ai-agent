@@ -233,14 +233,16 @@ export function createKingdomUi({ creds, fetchImpl = (...a) => fetch(...a), doc 
     const m = await import('./kingdom-globe.js');
     const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
     cv.hidden = false; cv.classList.remove('is-done');
+    // The realistic Earth if its pictures come quickly; the dotted globe if not.
+    await Promise.race([m.loadEarth(), new Promise((r) => { setTimeout(r, 1500); })]);
     cv.width = Math.max(2, cv.clientWidth * dpr); cv.height = Math.max(2, cv.clientHeight * dpr);
     const globe = m.createGlobe(cv, { flagPx: FLAG_PX });
     cv.dataset.flagPx = String(FLAG_PX);
-    const t0 = performance.now(); const DUR = 3200;
+    const t0 = performance.now(); const DUR = 3800;
     await new Promise((resolve) => {
       const step = () => {
-        const k = Math.min(1, (performance.now() - t0) / DUR); const e = k * k * (3 - 2 * k);
-        const r = globe.draw({ origins: store.origins, arcs: store.origins.slice(0, 8).map(([cc], i) => ({ cc, age: Math.max(0, Math.min(1, e * 1.4 - i * 0.05)) })), lon: -70 + e * 63.7, lat: 30 + e * 15, t: k * 4, dpr });
+        const k = Math.min(1, (performance.now() - t0) / DUR); const e = k * k * (3 - 2 * k); const dive = Math.max(0, (k - 0.5) / 0.5);
+        const r = globe.draw({ origins: store.origins, arcs: store.origins.slice(0, 8).map(([cc], i) => ({ cc, age: Math.max(0, Math.min(1, e * 1.4 - i * 0.05)) })), lon: -58 + e * 51.7, lat: 26 + e * 27.3, zoom: 1 + 3.6 * dive * dive, haze: Math.max(0, (k - 0.8) / 0.2), t: k * 4, dpr });
         if (r) cv.dataset.shown = r.shown.join(',');
         if (k < 1 && open) requestAnimationFrame(step); else resolve();
       };

@@ -22,3 +22,12 @@ test('the globe has the real continents, and day where it is day', async () => {
   for (const [la, lo] of [[53.3, -7.5], [51, 10], [40, -100], [56, -106], [-10, -52], [47, 2], [9, 8], [-25, 134]]) assert.ok(near(la, lo), `land at ${la}, ${lo}`); for (const [la, lo] of [[40, -40], [0, -150], [-30, 80], [30, -60]]) assert.ok(!near(la, lo), `sea at ${la}, ${lo}`);
   const noon = subsolar(Date.UTC(2026, 11, 21, 12)); assert.ok(Math.abs(noon[0] + 23.4) < 0.6 && Math.abs(noon[1]) < 3, String(noon)); assert.ok(Math.abs(subsolar(Date.UTC(2026, 5, 21, 0))[0] - 23.4) < 0.6 && Math.abs(subsolar(Date.UTC(2026, 5, 21, 0))[1]) > 175);
 });
+test('the realistic Earth: our own small pictures, credited, and a backup when it cannot run', async () => {
+  const earth = await import('../public/kingdom/kingdom-earth.js'); const { attributionsMarkdown } = await import('../lib/attributions.mjs'); const { statSync } = await import('node:fs');
+  let total = 0; for (const src of earth.EARTH_IMAGES) { assert.match(src, /^\/kingdom\/[a-z-]+\.webp$/, 'same origin only'); total += statSync(new URL(`../public${src}`, import.meta.url)).size; }
+  assert.ok(total < 600000, `${total} bytes: small enough for a phone on 4G`);
+  assert.equal(earth.earthNow(), null, 'nothing is ready until its pictures are: the dotted globe draws'); assert.equal(await earth.loadEarth(), null, 'a place that cannot run it says so and never throws');
+  const code = read('public/kingdom/kingdom-earth.js'); assert.doesNotMatch(code, /https?:|fetch\(|eval|innerHTML|new Function/); assert.match(read('public/kingdom/kingdom-globe.js'), /if \(!real\)/);
+  const hit = earth.shieldHit([40, -98], [53.35, -6.26]); assert.ok(Math.abs(Math.hypot(...hit) - 1) < 1e-9); const d = earth.unit(53.35, -6.26); assert.ok(hit[0] * d[0] + hit[1] * d[1] + hit[2] * d[2] > 0.5, 'a knock lands on the outside of the shield');
+  const md = attributionsMarkdown(); assert.match(md, /NASA/); assert.match(md, /Tom Patterson/); assert.match(md, /not live weather/); assert.doesNotMatch(md, /third-party models, textures/);
+});
