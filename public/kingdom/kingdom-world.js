@@ -117,15 +117,17 @@ export function makeObstacleIndex(boxes, cell = 100) {
 //     thin dark frame; a light stone sill under each window on stone, brick
 //     and Georgian fronts; the glass set back from the wall (a tilt of the
 //     normal at the reveals, no geometry);
-//   - interior mapping (a room behind each lit window: back and side walls,
-//     ceiling, floor, furniture, blinds) on a computer only (interior); a
-//     phone keeps flat lit windows;
+//   - rooms behind the lit windows (roomsFor): 'full' (a computer, and a phone
+//     on Cinematic) traces a real room per pixel; 'panes' (a phone on High)
+//     draws a ceiling light, furniture and blinds on the glass; 'flat' (Medium
+//     and Low) one soft colour;
 //   - each building its own shade of its material (+-35%), floor bands every
 //     six storeys on masonry, a cornice, roof membrane with skylights;
 //   - warm street light on the lower walls, fading up the first ~15 m.
 // Anti-aliasing: with fwidth, where a cell or a line gets near a pixel it
 // blends to its average, so it never turns to noise.
-function facadeMaterial(THREE, { reflective, envMap = null, detail = null, interior = false }) {
+export const roomsFor = ({ tier, coarse } = {}) => (tier === 'legacy' ? 'flat' : !coarse || tier === 'cinematic' ? 'full' : tier === 'balanced' ? 'panes' : 'flat');
+function facadeMaterial(THREE, { reflective, envMap = null, detail = null, rooms = 'flat' }) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: reflective ? 0.12 : 0.5, metalness: reflective ? 0.7 : 0.15 });
   // Without the scene's sky light (the phone tiers), a small baked sky still
   // gives the glass something to reflect.
@@ -150,7 +152,7 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
       vCtr = pgM[3].xz; vBase = pgM[3].y; vTop = pgM[3].y + pgM[1].y;
       vWPos = wp4.xyz; vSeed = aSeed; vStyle = aStyle; vCrown = aCrown;
       vWNorm = normalize(mat3(modelMatrix) * n0);`);
-    sh.fragmentShader = (detail ? '#define PG1_DETAIL\nuniform sampler2D tDetail;\n' : '') + (interior ? '#define PG1_INTERIOR\n' : '')
+    sh.fragmentShader = (detail ? '#define PG1_DETAIL\nuniform sampler2D tDetail;\n' : '') + (rooms === 'full' ? '#define PG1_ROOMS\n' : rooms === 'panes' ? '#define PG1_PANES\n' : '')
       + 'uniform float uNight;\nuniform float uDark;\nuniform float uTime;\nuniform float uOffice;\nuniform float uHome;\nuniform float uShops;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;\nuniform vec3 uGround;\nuniform float uReflBoost;\nvarying float vSeed;\nvarying float vStyle;\nvarying float vCrown;\nvarying vec2 vCtr;\nvarying float vBase;\nvarying float vTop;\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n'
       + HASH_GLSL + '\n'
       + 'float box(vec2 f, vec2 lo, vec2 hi, vec2 aa){ vec2 a = smoothstep(lo - aa, lo + aa, f) * (1.0 - smoothstep(hi - aa, hi + aa, f)); return a.x * a.y; }\n'
@@ -276,39 +278,96 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
         // A few windows switch on or off over time.
         lit = abs(lit - step(0.993, h3(colId, fl, floor(uTime / 7.0 + h3(sd, colId, fl) * 7.0))));
         lit = mix(lit, occ, tiny * (1.0 - shop));
-        float wvar = 0.22 + 0.78 * h3(colId, fl, sd + 997.0);
-        vec3 lamp = pgLamp(h3(sd + 1994.0, colId, fl));
+        // Most rooms are dim and a few are bright. Rooms on one office floor share a lamp
+        // colour (homes each have their own), warm to neutral, now and then a cool one.
+        float wv = h3(colId, fl, sd + 997.0);
+        float wvar = 0.20 + 0.95 * wv * wv;
+        float lk = glass ? h3(sd + 1994.0, run + 71.0, fl) : h3(sd + 1994.0, colId, fl);
+        vec3 lamp = pgLamp(clamp((lk > 0.94 ? 0.62 : 0.10 + 0.44 * lk) + 0.07 * (h3(colId, fl, sd + 1201.0) - 0.5), 0.0, 1.0));
         float room = 0.85;
-        #ifdef PG1_INTERIOR
+        vec3 rtint = vec3(1.0);
+        #if defined(PG1_ROOMS)
+        // A real room behind the glass, traced per pixel: an office floor runs behind a whole
+        // run of panes, a home has a room per window. Ceiling light panels, walls with shelves,
+        // doors and pictures, desks and screens, plants, people, blinds and curtains.
         {
-          // Interior mapping: the room behind the glass traced from the view ray
-          // (back wall, side walls, a bright ceiling, a darker floor, a piece of furniture).
-          vec3 tW = vec3(-vWNorm.z, 0.0, vWNorm.x);
-          vec3 vdir = normalize(vWPos - cameraPosition);
-          float rx = dot(vdir, tW); float ry = vdir.y; float rz = max(dot(vdir, -vWNorm), 0.02);
-          float Wc = cw; float Hc = ${STOREY.toFixed(1)}; float Dd = 4.5;
-          float lx = (f.x - 0.5) * Wc; float ly = (f.y - 0.5) * Hc;
-          float sx = rx > 0.0 ? 1.0 : -1.0; float sy = ry > 0.0 ? 1.0 : -1.0;
-          float tx = (sx * Wc * 0.5 - lx) / (rx + sx * 1e-4); float ty = (sy * Hc * 0.5 - ly) / (ry + sy * 1e-4); float tz = Dd / rz;
-          float back = step(tz, tx) * step(tz, ty);
-          float side = step(tx, ty) * (1.0 - back);
-          float flat2 = 1.0 - back - side;
-          float ceil2 = flat2 * step(0.0, ry); float floor2 = flat2 - ceil2;
-          float tmin = min(min(tx, ty), tz);
-          float depth = min(tmin * rz / Dd, 1.0);
-          float hy = ly + ry * tmin; float hx = lx + rx * tmin;
-          room = back * 0.85 + side * (0.62 - depth * 0.25) + ceil2 * 1.55 + floor2 * 0.38;
-          room -= 0.55 * back * step(hy, -0.75) * step(abs(hx), Wc * 0.3);
-          // Blinds on some windows: the top part a flat, softly lit blind.
-          float bn = h3(colId, fl, sd + 2991.0);
-          float bh = bn > 0.55 ? (bn - 0.55) * 2.0 : 0.0;
-          if (f.y > hi.y - bh * (hi.y - lo.y)) room = 0.7;
-          room = mix(room, 0.85, tiny);
+          vec3 tW = vec3(-vWNorm.z, 0.0, vWNorm.x); if (curved) tW = normalize(vec3(-aN.y, 0.0, aN.x));
+          vec3 vdir = normalize(vWPos - cameraPosition); vec3 nIn = curved ? vec3(aN.x, 0.0, aN.y) : vec3(vWNorm.x, 0.0, vWNorm.z);
+          float rx = dot(vdir, tW) * sign(dFdx(along) * dot(dFdx(vWPos), tW) + dFdy(along) * dot(dFdy(vWPos), tW)); float ry = vdir.y; float rz = max(-dot(vdir, normalize(nIn)), 0.05);
+          // Offices: one open floor behind a whole run of panes. Homes: a room per window.
+          float rn = PG_RUN[si]; float W2 = rn * cw * 0.5; float px = (mod(colId, rn) + f.x) * cw - W2; float py = (f.y - 0.5) * 3.6;
+          float D = glass ? 7.0 : 4.2; float yC = 1.38; float yF = -1.42;
+          float r1 = h3(run, fl, sd + 1301.0); float r2 = h3(run, fl, sd + 1409.0); float r3 = h3(run, fl, sd + 1511.0);
+          float tx = ((rx > 0.0 ? W2 : -W2) - px) / (abs(rx) < 1e-3 ? 1e-3 : rx); float ty = ((ry > 0.0 ? yC : yF) - py) / (abs(ry) < 1e-3 ? 1e-3 * (ry > 0.0 ? 1.0 : -1.0) : ry); float tz = D / rz;
+          tx = max(tx, 0.0); ty = max(ty, 0.0); float t0 = min(min(tx, ty), tz); vec3 h = vec3(px + rx * t0, py + ry * t0, rz * t0);
+          vec3 wcol = r1 < 0.45 ? vec3(0.78, 0.74, 0.68) : r1 < 0.7 ? vec3(0.62, 0.66, 0.68) : r1 < 0.85 ? vec3(0.80, 0.62, 0.46) : vec3(0.50, 0.56, 0.50);
+          float drop = 1.0 - 0.55 * h.z / D; float ao = smoothstep(0.0, 0.7, yC - h.y + 0.12) * smoothstep(-0.1, 0.9, h.y - yF);
+          float px1 = mpp * 1.2 + 0.012; vec3 c;
+          // the pools of light: panels along the ceiling (offices), one lamp (homes)
+          float lz = glass ? abs(fract(h.z / 2.3) - 0.5) * 2.3 : abs(h.z - 1.9); float lxx = glass ? abs(fract((h.x + W2) / 2.4) - 0.5) * 2.4 : abs(h.x - (r2 - 0.5) * W2);
+          float pool = glass ? 0.62 + 0.30 * exp(-lxx * lxx * 1.6) : 0.30 + 0.85 * exp(-dot(vec3(h.x - (r2 - 0.5) * W2, h.y - 0.7, h.z - 1.9), vec3(h.x - (r2 - 0.5) * W2, h.y - 0.7, h.z - 1.9)) * 0.42);
+          if (tz <= tx && tz <= ty) { // back wall: shelves, a door, pictures
+            c = wcol * (0.55 + 0.45 * smoothstep(yF, yC, h.y)) * pool;
+            float q = floor((h.x + W2) / 1.5); float qx = fract((h.x + W2) / 1.5) - 0.5; float qk = h3(q + 40.0 * run, fl, sd + 1601.0);
+            if (qk < 0.30) { float sh2 = step(abs(qx), 0.40) * step(h.y, 0.75); float book = 0.25 + 0.75 * h3(floor(h.x * 9.0) + 900.0, floor((h.y + 1.5) / 0.42), sd); c = mix(c, vec3(0.42, 0.26, 0.16) * book * pool * smoothstep(0.02, 0.10, fract((h.y + 1.5) / 0.42)), sh2 * 0.85); }
+            else if (qk < 0.48) c = mix(c, vec3(0.16, 0.12, 0.09) * pool, step(abs(qx), 0.30) * step(h.y, 0.72));
+            else if (qk < 0.72) c = mix(c, mix(vec3(0.20, 0.30, 0.42), vec3(0.50, 0.36, 0.26), h3(q, fl, 19.0)) * pool, step(abs(qx), 0.26) * step(abs(h.y - 0.25), 0.28));
+          } else if (tx <= ty) c = wcol * 0.62 * (0.5 + 0.5 * smoothstep(yF, yC, h.y)) * pool * (0.75 + 0.25 * drop);
+          else if (ry > 0.0) { // ceiling with its lights
+            c = vec3(0.66, 0.66, 0.64) * 0.62; float on = glass ? (1.0 - smoothstep(0.16 - px1, 0.16 + px1, lz)) * (1.0 - smoothstep(0.62 - px1, 0.62 + px1, lxx)) : 1.0 - smoothstep(0.22, 0.30, length(vec2(h.x - (r2 - 0.5) * W2, h.z - 1.9)));
+            c = mix(c, vec3(4.2, 4.0, 3.7), on);
+          } else c = vec3(0.30, 0.27, 0.25) * pool * 0.75;
+          c *= mix(0.72, 1.0, clamp(ao, 0.0, 1.0));
+          // things standing in the room, on two planes: desks with screens, plants, people
+          for (int k = 1; k >= 0; k--) {
+            float zd = (k == 0 ? 1.15 : 3.3) + 0.5 * r3; float td = zd / rz; if (td > t0 || zd > D) continue;
+            float ox = px + rx * td; float oy = py + ry * td; if (abs(ox) > W2) continue;
+            float uw = glass ? 1.65 : 1.9; float u = (ox + W2) / uw + float(k) * 0.37; float ui = floor(u); float ux = (fract(u) - 0.5) * uw; float hk = h3(ui + 50.0 * run + 7.0 * float(k), fl, sd + 1709.0); float hm = h3(ui + 50.0 * run + 7.0 * float(k), fl, sd + 1801.0);
+            float lk2 = k == 0 ? 0.30 : 0.55;
+            if (glass || hk < 0.5) { // desk or table, a screen on it
+              float dsk = (1.0 - smoothstep(-0.70 - px1, -0.70 + px1, oy)) * step(abs(ux), 0.72);
+              c = mix(c, vec3(0.34, 0.27, 0.21) * lk2 * (oy > -0.76 ? 1.6 : 0.55), dsk);
+              if (hm < 0.62) { float mon = (1.0 - smoothstep(0.27 - px1, 0.27 + px1, abs(ux + 0.12))) * (1.0 - smoothstep(0.17 - px1, 0.17 + px1, abs(oy + 0.42))); vec3 mc = hm < 0.26 ? mix(vec3(0.35, 0.62, 1.05), vec3(0.85, 0.92, 1.0), step(0.0, sin(oy * 70.0))) * 0.95 : vec3(0.03); c = mix(c, mc, mon); }
+            }
+            if (hk > 0.66 && uDark > 0.2) { float cx = ux - 0.30 + 0.6 * (hm - 0.5) * 0.4; float stand = hm > 0.7 ? 0.42 : 0.0; // somebody, sitting or standing
+              float hd = length(vec2(cx, (oy + 0.12 - stand) * 0.86)) - 0.115; vec2 bq = vec2(abs(cx), oy + 0.62 - stand); float bd = max(bq.x - 0.235 + 0.10 * smoothstep(0.1, 0.36, bq.y), abs(bq.y + stand * 0.5) - 0.36 - stand * 0.5);
+              float pp = 1.0 - smoothstep(-px1, px1, min(hd, bd)); vec3 cl = hm < 0.33 ? vec3(0.10, 0.14, 0.24) : hm < 0.66 ? vec3(0.30, 0.28, 0.27) : vec3(0.24, 0.17, 0.15); c = mix(c, (hd < bd ? vec3(0.36, 0.22, 0.15) : cl) * (lk2 + 0.25), pp); }
+            else if (hk > 0.56) { float pl = (1.0 - smoothstep(0.30, 0.42, length(vec2(ux + 0.4, (oy + 0.45) * 0.8)) + 0.10 * sin(ux * 40.0) * sin(oy * 33.0))); c = mix(c, vec3(0.10, 0.17, 0.09) * (lk2 + 0.35), pl); }
+          }
+          // blinds and curtains in the window itself
+          vec2 pv = clamp((f - lo) / max(hi - lo, vec2(1e-3)), 0.0, 1.0); float k4 = h3(colId, fl, sd + 2991.0); float bdn = k4 > 0.66 ? (k4 - 0.66) * 2.6 : 0.0;
+          float slat = 0.42 + 0.22 * smoothstep(-0.4, 0.8, sin(pv.y * 3.6 * (hi.y - lo.y) * 60.0)) * (1.0 - smoothstep(0.02, 0.05, mpp)); if (bdn > 0.0) c = mix(c, vec3(1.0, 0.95, 0.86) * slat * 0.62, smoothstep(1.0 - bdn - 0.01, 1.0 - bdn + 0.01, pv.y) * 0.90);
+          if (!glass) { float cw2 = 0.12 + 0.24 * h3(colId, fl, sd + 2707.0); float fold = 0.75 + 0.25 * sin(pv.x * 70.0); c = mix(c, vec3(0.86, 0.68, 0.48) * 0.46 * fold, smoothstep(0.5 - cw2 - 0.02, 0.5 - cw2 + 0.02, abs(pv.x - 0.5)) * 0.92); }
+          float far2 = clamp(tiny + smoothstep(0.10, 0.30, mpp), 0.0, 1.0); c = mix(c, vec3(0.62, 0.59, 0.55), far2);
+          rtint = c * 1.95; room = 1.0; wvar = mix(0.55 + 0.62 * h3(run, fl, sd + 997.0), wvar, glass ? 0.12 : 0.5);
+        }
+        #elif defined(PG1_PANES)
+        {
+          // A phone's room, drawn on the pane: a ceiling light with its pool, light falling off
+          // to the floor, a dark shape of furniture or someone at a desk, blinds and curtains.
+          vec2 pv = clamp((f - lo) / max(hi - lo, vec2(1e-3)), 0.0, 1.0);
+          float k1 = h3(colId, fl, sd + 1501.0); float k2 = h3(colId, fl, sd + 2203.0); float k3 = h3(colId, fl, sd + 2707.0); float k4 = h3(colId, fl, sd + 2991.0);
+          vec2 lp = vec2((pv.x - 0.25 - 0.5 * k1) * 2.4, (pv.y - 0.84) * 5.0);
+          float inR = 0.26 + 0.62 * pv.y * pv.y + 1.35 * exp(-dot(lp, lp) * 2.2);
+          vec2 fp = fwidth(pv) * 0.75 + 1e-3;
+          float shape = (1.0 - smoothstep(0.18 + 0.30 * k2 - fp.y, 0.18 + 0.30 * k2 + fp.y, pv.y)) * (1.0 - smoothstep(0.24 - fp.x, 0.24 + fp.x, abs(pv.x - 0.2 - 0.6 * k3)));
+          inR *= 1.0 - 0.68 * shape;
+          float drop = k4 > 0.60 ? (k4 - 0.60) * 2.3 : 0.0;
+          inR = mix(inR, 0.46 + 0.10 * sin(pv.y * 60.0) * (1.0 - smoothstep(0.02, 0.06, fp.y)), smoothstep(1.0 - drop - fp.y, 1.0 - drop + fp.y, pv.y) * step(0.001, drop));
+          float cur = k4 < 0.24 && !glass ? 0.26 : 0.0;
+          inR = mix(inR, 0.38, step(0.001, cur) * smoothstep(0.5 - cur - fp.x, 0.5 - cur + fp.x, abs(pv.x - 0.5)));
+          room = mix(inR * 1.12, 0.72, clamp(tiny + smoothstep(0.35, 1.1, max(fp.x, fp.y)), 0.0, 1.0));
         }
         #endif
         // The reel's window light: emission 1.4 at its exposure, warm to cool, no solid lit stripes.
         float strength = glazing * lit * wvar * (room + shop * 1.6) * uNight;
+        #ifdef PG1_ROOMS
+        totalEmissiveRadiance += mix(vec3(1.0), lamp, 0.80) * rtint * strength * (1.0 - frm);
+        // Light spilling on the frames and the slab around a lit room.
+        totalEmissiveRadiance += lamp * lit * uNight * wvar * (1.0 - tiny) * (0.10 * frm + 0.030 * (1.0 - win) * (1.0 - shop));
+        #else
         totalEmissiveRadiance += lamp * strength * (1.0 - frm);
+        #endif
         // Street light on the lower walls (sodium and LED from the lamps below),
         // fading up the first floors; a little bounce of the city glow above.
         totalEmissiveRadiance += wallc * vec3(1.0, 0.66, 0.38) * (0.5 * exp2(-max(vWPos.y, 0.0) / 7.0) + 0.03) * 1.6 * uDark * (1.0 - glazing);
@@ -321,7 +380,7 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
           vec3 rf = reflect(-vd, nW);
           vec3 skyC = rf.y > 0.0 ? mix(uSkyHor, uSkyTop, smoothstep(0.0, 0.55, rf.y)) : mix(uSkyHor * 0.55, uGround, smoothstep(0.0, 0.25, -rf.y));
           float fres = 0.05 + 0.95 * pow(1.0 - clamp(dot(vd, nW), 0.0, 1.0), 5.0);
-          totalEmissiveRadiance += skyC * (glazing + (1.0 - win) * 0.5) * mix(0.24, 1.0, fres) * (1.0 - 0.8 * uDark) * uReflBoost * 0.6;
+          totalEmissiveRadiance += skyC * (glazing + (1.0 - win) * 0.5) * mix(0.24, 1.0, fres) * (1.0 - 0.62 * uDark) * uReflBoost * 0.6 * (0.72 + 0.56 * h3(id.x + 32790.0, id.y, sd + 5.0));
         }
         // Podiums carry a lit sign band over their shop fronts (off late at night).
         if (podium && rel > 4.7 && rel < 5.9) { float sg = step(0.35, h3(sd, floor(along / 7.0) + 32768.0, 4.0)) * box(vec2(fract(along / 7.0), (rel - 4.7) / 1.2), vec2(0.12, 0.15), vec2(0.88, 0.85), vec2(0.02));
@@ -340,7 +399,7 @@ function facadeMaterial(THREE, { reflective, envMap = null, detail = null, inter
         totalEmissiveRadiance += vec3(1.0, 0.84, 0.6) * sk * 2.2 * uDark * (1.0 - smoothstep(0.3, 1.2, aaR));
       }`);
   };
-  m.customProgramCacheKey = () => `pg1-facade-v3-${reflective ? 1 : 0}${detail ? '-d' : ''}${interior ? '-i' : ''}`;
+  m.customProgramCacheKey = () => `pg1-facade-v4-${reflective ? 1 : 0}${detail ? '-d' : ''}-${rooms}`;
   return m;
 }
 
@@ -743,7 +802,7 @@ export function buildWorld(THREE, scene, settings, { waterMaterial = null, Refle
     g.fillStyle = gr; g.fillRect(0, 0, 256, 128);
     bakedSky = new THREE.CanvasTexture(cv); bakedSky.mapping = THREE.EquirectangularReflectionMapping; bakedSky.colorSpace = THREE.SRGBColorSpace;
   }
-  const facade = facadeMaterial(THREE, { reflective, envMap: bakedSky, detail: facadeDetail, interior: !settings.coarse && !legacy });
+  const facade = facadeMaterial(THREE, { reflective, envMap: bakedSky, detail: facadeDetail, rooms: roomsFor(settings) });
   const leafWind = { uTime: { value: 0 }, uWind: { value: 0 }, uSnow: { value: 0 } };
   const root = named(new THREE.Group(), 'pg1-city');
   scene.add(root);
