@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { cleanHistory, splitHistory, renderConversation, FOLLOW_THREAD } from '../lib/contextWindow.mjs';
+import { dropUnaskedIntro, createIntroFilter } from '../lib/identity.mjs';
 import { pickHistoryRows, HISTORY_MAX_RESULTS } from '../lib/historySearch.mjs';
 import { SELF_MAP, screenBlock } from '../lib/selfMap.mjs';
 
@@ -48,4 +49,15 @@ test('a name from months back comes with the message that says who it is, not hi
   assert.deepEqual(picked.map((r) => r.created_at), [...picked.map((r) => r.created_at)].sort().reverse(), 'newest first');
   assert.equal(pickHistoryRows(rows.slice(0, 2), { now }).length, 2, 'only this chat matched: it is still shown');
   assert.deepEqual(pickHistoryRows(null), []);
+});
+test('a reply never opens with the colour of his eyes unless he was asked how he looks, whole or streamed', () => {
+  const stream = (chunks, msg) => { let out = ''; const f = createIntroFilter((c) => { out += c; }, msg); for (const c of chunks) f.push(c); f.flush(); return out; };
+  for (const [line, rest] of [["My eyes are gold, and I'm keeping watch. ", 'Good, glad the voice is sorted.'], ["My eyes are blue, I'm thinking. ", 'You tested the voice?'], ["My eyes are red! ", 'The deploy needs a look.']]) {
+    for (const msg of ['Your voice is fixed.', 'Yes blanko ekama. What do you recall', 'are you there']) {
+      assert.equal(dropUnaskedIntro(line + rest, msg), rest);
+      assert.equal(stream([...(line + rest)], msg), rest); assert.equal(stream([(line + rest).slice(0, 9), (line + rest).slice(9)], msg), rest);
+    }
+    for (const msg of ['what colour are your eyes', 'are you aware of your avatar', 'what do you look like']) { assert.equal(dropUnaskedIntro(line + rest, msg), line + rest); assert.equal(stream([...(line + rest)], msg), line + rest); }
+  }
+  for (const ok of ['My eyes are gold.', 'My plan is simple. Rest.', 'My', '', 'Myself, I would wait. Then go.']) { assert.equal(dropUnaskedIntro(ok, 'hi'), ok); assert.equal(stream([...ok], 'hi'), ok); }
 });
