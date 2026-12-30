@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { cleanHistory, splitHistory, renderConversation, FOLLOW_THREAD } from '../lib/contextWindow.mjs';
+import { pickHistoryRows, HISTORY_MAX_RESULTS } from '../lib/historySearch.mjs';
 import { SELF_MAP, screenBlock } from '../lib/selfMap.mjs';
 
 const chat = readFileSync(new URL('../api/chat.mjs', import.meta.url), 'utf8');
@@ -33,4 +34,18 @@ test('he is told to work out what a short message is about before he answers', (
 test('his eyes and suit stay out of replies that are not about him', () => {
   assert.match(SELF_MAP, /never open a reply with your eyes, mood or suit/);
   for (const t of ['Your voice is fixed.', 'tested in the morning']) assert.equal(screenBlock({ view: 'chat', mood: 'idle' }, t), '');
+});
+test('a name from months back comes with the message that says who it is, not his own replies from this chat', () => {
+  const now = Date.parse('2026-12-30T06:24:00Z');
+  const row = (at, content, role = 'model') => ({ created_at: at, content, role });
+  const rows = [row('2026-12-30T06:23:18Z', 'I am not sure who Blanko Ekama is'), row('2026-12-30T06:20:59Z', 'no mention of blanko'),
+    ...Array.from({ length: 12 }, (_, i) => row(`2026-10-${String(20 - i).padStart(2, '0')}T12:00:00Z`, `Blanko Ekama ${i}`)),
+    row('2026-09-19T22:12:10Z', 'Michael performing as Blanko Ekama, arriving in Dublin'), row('2026-09-19T22:12:09Z', 'Blanko Ekama', 'user')];
+  const picked = pickHistoryRows(rows, { now });
+  assert.equal(picked.length, HISTORY_MAX_RESULTS);
+  assert.ok(picked.some((r) => /Michael performing/.test(r.content)));
+  assert.ok(!picked.some((r) => r.created_at.startsWith('2026-12-30')));
+  assert.deepEqual(picked.map((r) => r.created_at), [...picked.map((r) => r.created_at)].sort().reverse(), 'newest first');
+  assert.equal(pickHistoryRows(rows.slice(0, 2), { now }).length, 2, 'only this chat matched: it is still shown');
+  assert.deepEqual(pickHistoryRows(null), []);
 });
