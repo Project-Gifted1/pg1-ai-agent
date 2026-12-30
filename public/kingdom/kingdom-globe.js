@@ -1,5 +1,6 @@
-// PG1 City: the globe. A small canvas globe (orthographic, drawn in code:
-// a graticule and the land as points of light, no map download) with arcs
+// PG1 City: the globe: the realistic Earth of kingdom-earth.js once its two
+// pictures are here, and until then (or on a device that can't run it) a
+// graticule and the land as points of light, drawn in code. On top, arcs
 // from the countries hostile traffic really came from, converging on PG1
 // in Dublin. Flags only here, on arcs and in the HUD, never on a model.
 //
@@ -11,6 +12,7 @@
 
 import { CENTRES, DUBLIN, flagOf } from './kingdom-data.js';
 import { LAND } from './kingdom-land.js';
+import { SHIELD_RADIUS, earthNow, loadEarth, shieldHit } from './kingdom-earth.js';
 
 const RAD = Math.PI / 180;
 
@@ -61,15 +63,26 @@ export function subsolar(ms) {
   return [23.44 * Math.sin(b), lon];
 }
 
+export { loadEarth };
+
 export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true } = {}) {
   const g = canvas.getContext('2d');
+  const mark = new Image(); mark.src = '/brand/pg1-shield.svg'; loadEarth();
   return {
     flagPx,
-    draw({ origins = [], arcs = [], lon = DUBLIN.lon, lat = 38, t = 0, at = Date.now(), dpr = Math.min(2, globalThis.devicePixelRatio || 1) } = {}) {
+    draw({ origins = [], arcs = [], lon = DUBLIN.lon, lat = 38, t = 0, zoom = 1, haze = 0, at = Date.now(), dpr = Math.min(2, globalThis.devicePixelRatio || 1) } = {}) {
       if (!g) return;
       const w = canvas.width; const h = canvas.height;
-      const R = Math.min(w, h) * 0.44; const cx = w / 2; const cy = h / 2;
+      const R = Math.min(w, h) * 0.44 * zoom; const cx = w / 2; const cy = h / 2;
       g.clearRect(0, 0, w, h);
+      const earth = earthNow(); let real = false;
+      if (earth) {
+        // Never more pixels than a phone can fill: the arcs and flags stay sharp on top.
+        const q = Math.min(1, 900 / Math.max(w, h)); const hits = arcs.filter((a) => CENTRES[a.cc] && a.age >= 0.375 && a.age < 0.9).map((a) => ({ dir: shieldHit(CENTRES[a.cc], [DUBLIN.lat, DUBLIN.lon]), age: (a.age - 0.375) * 1.9 }));
+        const pic = earth.render({ w: Math.round(w * q), h: Math.round(h * q), R: R * q, cx: cx * q, cy: cy * q, lat, lon, sun: subsolar(at), at: [DUBLIN.lat, DUBLIN.lon], hits, haze, shield: Math.max(0, Math.min(1, 2.4 - zoom)) });
+        if (pic) { g.imageSmoothingQuality = 'high'; g.drawImage(pic, 0, 0, w, h); real = true; }
+      }
+      if (!real) {
       // The air round it, then the sea.
       const air = g.createRadialGradient(cx, cy, R * 0.97, cx, cy, R * 1.12);
       air.addColorStop(0, 'rgba(88,170,255,0.42)'); air.addColorStop(0.35, 'rgba(70,140,255,0.16)'); air.addColorStop(1, 'rgba(70,140,255,0)');
@@ -90,27 +103,34 @@ export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true }
         const day = ss * sp + cs * cp * Math.cos((LAND[i + 1] - slo) * RAD) > -0.05; paths[(day ? 0 : 2) + (z < 0.34 ? 1 : 0)].push(cx + cp * Math.sin(l) * R, cy - (cp0 * sp - sp0 * cp * cl) * R, dot * (0.45 + 0.55 * z));
       }
       ['rgba(150,214,255,0.85)', 'rgba(150,214,255,0.4)', 'rgba(255,196,92,0.88)', 'rgba(255,196,92,0.4)'].forEach((c, k) => { const q = paths[k]; if (!q.length) return; g.fillStyle = c; g.beginPath(); for (let i = 0; i < q.length; i += 3) { g.moveTo(q[i] + q[i + 2], q[i + 1]); g.arc(q[i], q[i + 1], q[i + 2], 0, Math.PI * 2); } g.fill(); });
+      }
       // PG1, in Dublin.
       const [dx, dy] = project(DUBLIN.lat, DUBLIN.lon, lat, lon);
-      const pulse = 0.6 + 0.4 * Math.sin(t * 3);
+      const pulse = 0.6 + 0.4 * Math.sin(t * 3); const over = Math.max(0, 1 - haze * 2) * Math.max(0, Math.min(1, 2.4 - zoom)); g.globalAlpha = real ? over : 1;
+      const mh = SHIELD_RADIUS * R * 1.05; const logo = real && mh > 22 * dpr && mark.naturalWidth > 0;
+      if (logo) g.drawImage(mark, cx + dx * R - (mh * mark.naturalWidth) / mark.naturalHeight / 2, cy + dy * R - mh * 0.55, (mh * mark.naturalWidth) / mark.naturalHeight, mh);
+      else {
       g.fillStyle = `rgba(243,198,35,${0.35 * pulse})`; g.beginPath(); g.arc(cx + dx * R, cy + dy * R, 9 * dpr, 0, Math.PI * 2); g.fill();
       g.fillStyle = '#f3c623'; g.beginPath(); g.arc(cx + dx * R, cy + dy * R, 4 * dpr, 0, Math.PI * 2); g.fill();
+      }
       // Arcs: every 24 h origin faintly, live ones bright (red: hostile traffic).
       const drawArc = (cc, strength, head = 1) => {
         const c = CENTRES[cc]; if (!c) return null;
         const pts = greatCircle(c, [DUBLIN.lat, DUBLIN.lon]);
         g.strokeStyle = `rgba(255,90,74,${strength})`; g.lineWidth = (1 + strength * 2) * dpr;
         g.beginPath(); let first = true;
-        const last = Math.max(1, Math.round(pts.length * head));
+        const stop = real ? Math.max(2, Math.round(pts.length * Math.max(0.5, 1 - SHIELD_RADIUS / (Math.acos(Math.min(1, Math.max(-1, Math.sin(c[0] * RAD) * Math.sin(DUBLIN.lat * RAD) + Math.cos(c[0] * RAD) * Math.cos(DUBLIN.lat * RAD) * Math.cos((c[1] - DUBLIN.lon) * RAD)))) || 1)))) : pts.length;
+        const last = Math.max(1, Math.round(stop * head)); let tip = null;
         for (let i = 0; i < last; i++) {
           const [la, lo] = pts[i]; const [x, y, v] = project(la, lo, lat, lon);
           const lift = 1 + Math.sin((i / (pts.length - 1)) * Math.PI) * 0.12;
           if (!v) { first = true; continue; }
           if (first) g.moveTo(cx + x * R * lift, cy + y * R * lift); else g.lineTo(cx + x * R * lift, cy + y * R * lift);
-          first = false;
+          first = false; tip = [cx + x * R * lift, cy + y * R * lift];
         }
         if (strength > 0.4) { g.save(); g.globalAlpha = 0.25; g.lineWidth *= 3.2; g.stroke(); g.restore(); }
         g.stroke();
+        if (real && strength > 0.4 && head < 1 && tip) { const f = g.createRadialGradient(tip[0], tip[1], 0, tip[0], tip[1], 9 * dpr); f.addColorStop(0, 'rgba(255,235,215,1)'); f.addColorStop(0.25, 'rgba(255,120,90,0.9)'); f.addColorStop(1, 'rgba(255,60,40,0)'); g.fillStyle = f; g.beginPath(); g.arc(tip[0], tip[1], 9 * dpr, 0, Math.PI * 2); g.fill(); }
         const [ox, oy, ov] = project(c[0], c[1], lat, lon);
         return ov ? [cx + ox * R, cy + oy * R] : null;
       };
@@ -130,7 +150,8 @@ export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true }
           }
         }
       }
-      return { shown: shown.map(([cc]) => cc) };
+      g.globalAlpha = 1;
+      return { shown: shown.map(([cc]) => cc), real };
     }
   };
 }
