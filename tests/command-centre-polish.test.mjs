@@ -31,3 +31,10 @@ test('the realistic Earth: our own small pictures, credited, and a backup when i
   const hit = earth.shieldHit([40, -98], [53.35, -6.26]); assert.ok(Math.abs(Math.hypot(...hit) - 1) < 1e-9); const d = earth.unit(53.35, -6.26); assert.ok(hit[0] * d[0] + hit[1] * d[1] + hit[2] * d[2] > 0.5, 'a knock lands on the outside of the shield');
   const md = attributionsMarkdown(); assert.match(md, /NASA/); assert.match(md, /Tom Patterson/); assert.match(md, /not live weather/); assert.doesNotMatch(md, /third-party models, textures/);
 });
+test('no flag sits on the shield over Ireland, and the shield says where it is', async () => {
+  const { clearOfShield, project } = await import('../public/kingdom/kingdom-globe.js'); const { CENTRES, DUBLIN } = await import('../public/kingdom/kingdom-data.js');
+  const R = 400; const at = (la, lo) => { const [x, y] = project(la, lo, 38, -30); return [x * R, y * R]; }; const d = at(DUBLIN.lat, DUBLIN.lon); const keep = 0.13 * R + 39;
+  for (const cc of ['FR', 'GB', 'DE', 'NL', 'BE']) { const p = clearOfShield(at(...CENTRES[cc]), d, keep); assert.ok(Math.hypot(p[0] - d[0], p[1] - d[1]) >= keep - 1e-6, cc); }
+  const us = at(...CENTRES.US); assert.deepEqual(clearOfShield(us, d, keep), us, 'a country that is clear stays put'); assert.ok(clearOfShield(at(...CENTRES.FR), d, keep)[1] > d[1], 'France stays south of Ireland');
+  assert.ok(clearOfShield(d, d, keep).every(Number.isFinite)); assert.match(read('public/kingdom/kingdom-globe.js'), /fillText\('Ireland'/);
+});

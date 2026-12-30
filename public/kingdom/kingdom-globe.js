@@ -56,6 +56,17 @@ export function labelLayout(shown, { flagPx, codePx = 0, w, h }) {
   return out;
 }
 
+// Where a country's flag goes when it would land on PG1's shield (France and
+// Britain do): straight out from Dublin, clear of the shield, so nobody reads
+// Ireland as part of somewhere else. The same point back if it is clear
+// already. Pure (the tests).
+export function clearOfShield([x, y], [sx, sy], keep, lift = 0) {
+  const vx = x - sx; const vy = y - sy; const d = Math.hypot(vx, vy);
+  if (d >= keep) return [x, y];
+  const u = d > 0.5 ? [vx / d, vy / d] : [0.7, 0.7];
+  return [sx + u[0] * keep, sy + u[1] * keep + lift];
+}
+
 // Where the sun is overhead now: [lat, lon]. The lit half of the globe is the real one.
 export function subsolar(ms) {
   const d = new Date(ms); const day = (ms - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400000; const b = 2 * Math.PI * (day - 81) / 365;
@@ -140,8 +151,13 @@ export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true }
       // Flags at the origins (at least flagPx CSS pixels).
       if (labels) {
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        const placed = labelLayout(shown, { flagPx: flagPx * dpr, codePx: codes ? 11 * dpr : 0, w: canvas.width, h: canvas.height });
+        const spots = shown.map(([cc, p, live]) => [cc, clearOfShield(p, [cx + dx * R, cy + dy * R], (real ? SHIELD_RADIUS * R : 9 * dpr) + flagPx * dpr * 1.5, flagPx * dpr * 0.6), live]);
+        const from = new Map(shown.map(([cc, p]) => [cc, p]));
+        const placed = labelLayout(spots, { flagPx: flagPx * dpr, codePx: codes ? 11 * dpr : 0, w: canvas.width, h: canvas.height });
         for (const { cc, x, y, live } of placed) {
+          // A flag moved off the shield keeps a line and a dot to its own country.
+          const p = from.get(cc);
+          if (p && Math.hypot(p[0] - x, p[1] - y) > 1) { g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = Math.max(1, dpr); g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(x, y - flagPx * dpr * 0.6); g.stroke(); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(p[0], p[1], 2.2 * dpr, 0, Math.PI * 2); g.fill(); }
           g.font = `${Math.round(flagPx * dpr)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
           g.fillStyle = '#ffffff'; g.fillText(flagOf(cc), x, y - flagPx * dpr * 0.6);
           if (codes) {
@@ -150,6 +166,8 @@ export function createGlobe(canvas, { flagPx = 24, labels = true, codes = true }
           }
         }
       }
+      // The shield's own name, so the map says whose it is.
+      if (logo && labels && codes) { g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${Math.round(12 * dpr)}px Inter, system-ui, sans-serif`; g.lineWidth = 3 * dpr; g.strokeStyle = 'rgba(4,8,16,0.75)'; const ly = cy + dy * R - SHIELD_RADIUS * R - 10 * dpr; g.strokeText('Ireland', cx + dx * R, ly); g.fillStyle = '#ffd166'; g.fillText('Ireland', cx + dx * R, ly); }
       g.globalAlpha = 1;
       return { shown: shown.map(([cc]) => cc), real };
     }
