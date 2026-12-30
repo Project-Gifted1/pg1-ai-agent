@@ -45,7 +45,7 @@ const {
 const { chooseChatRoute, asksAboutHistory } = await import('../lib/chatRoute.mjs');
 const {
   searchHistory, formatHistoryMatches, buildSnippet, historySearchUrl, normalizeHistoryRange, normalizeHistoryQuery,
-  HISTORY_MAX_RESULTS, HISTORY_SNIPPET_MAX
+  HISTORY_MAX_RESULTS, HISTORY_FETCH_MAX, HISTORY_SNIPPET_MAX
 } = await import('../lib/historySearch.mjs');
 const { createReplySecretGuard, SECRET_WITHHELD } = await import('../lib/secretGuard.mjs');
 const { secretEnvValues } = await import('../lib/handoff.mjs');
@@ -199,7 +199,9 @@ test('authenticated operator: a recall question offers search_history and the mo
   assert.ok(search, 'the history was searched');
   assert.match(search.url, /content_tsv=wfts\(english\)\.Blanco%20Ekama/);
   assert.match(search.url, /order=created_at\.desc/);
-  assert.match(search.url, new RegExp(`limit=${HISTORY_MAX_RESULTS}\\b`));
+  // Reads up to HISTORY_FETCH_MAX, shows HISTORY_MAX_RESULTS (pickHistoryRows).
+  assert.match(search.url, new RegExp(`limit=${HISTORY_FETCH_MAX}\\b`));
+  assert.ok(HISTORY_FETCH_MAX <= 60 && HISTORY_MAX_RESULTS === 10);
   const [resp] = historyResponses(calls);
   assert.equal(resp.untrusted_tool_output, true);
   assert.equal(resp.result.count, 2);
