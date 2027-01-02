@@ -389,6 +389,7 @@ export const AGENT_MESSAGE_DEF = {
       enrichment: { type: 'object', description: 'Results of PG1\'s domain and wallet checks on what the content names: ran, budget_ms, timed_out, note, domains[], wallets[].' },
       rules_version: { type: 'string' },
       note: { type: 'string' },
+      contact: { type: 'string', description: 'How the people running the agent can reach PG1. Fixed text, the same in every answer.' },
       ...RESPONSE_META_OUTPUT_PROPERTIES
     },
     required: ['verdict', 'summary', 'kind', 'source', 'sha256', 'bytes', 'findings', 'urls', 'domains', 'wallet_addresses']
